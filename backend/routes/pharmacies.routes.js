@@ -18,6 +18,29 @@ const Medicine = require('../models/Medicine');
 const { authenticateToken } = require('../middlewares/authenticateToken');
 const { requireRoles } = require('../middlewares/roleAuth');
 const { registerPharmacy } = require('../controllers/pharmacyController');
+const { normalizeName, jaroWinkler, haversineMeters } = require('../utils/matching');
+const { isOpenNow } = require('../utils/geo');
+const { escapeRegex } = require('../utils/security');
+
+const Stock = require('../models/Stock');
+
+async function findMedicineByQuery(medicineQuery) {
+  const escaped = escapeRegex(medicineQuery);
+  return (
+    (await Medicine.findOne({
+      $or: [
+        { name: new RegExp(`^${escaped}$`, 'i') },
+        { generic_name: new RegExp(`^${escaped}$`, 'i') }
+      ]
+    })) ||
+    (await Medicine.findOne({
+      $or: [
+        { name: new RegExp(escaped, 'i') },
+        { generic_name: new RegExp(escaped, 'i') }
+      ]
+    }))
+  );
+}
 
 // GET /api/pharmacies/nearby?lat=..&lon=..&radius=..
 const overpassLimiter = rateLimit({
@@ -32,7 +55,7 @@ const overpassLimiter = rateLimit({
 router.get('/:id/detail', async (req, res) => {
   try {
     const id = String(req.params.id || '').trim();
-    if (!id || id.length < 10) {
+    if (!mongoose.isValidObjectId(id)) {
       return res.status(400).json({ success: false, message: 'Invalid pharmacy id' });
     }
 
@@ -49,8 +72,6 @@ router.get('/:id/detail', async (req, res) => {
         ? { lat: ph.location.coordinates[1], lon: ph.location.coordinates[0] }
         : null);
 
-    const toRad = (v)=> (v*Math.PI)/180;
-    const haversineMeters = (a,b)=>{ const R=6371000; const dLat=toRad(b.lat-a.lat), dLon=toRad(b.lon-a.lon); const lat1=toRad(a.lat), lat2=toRad(b.lat); const h=Math.sin(dLat/2)**2 + Math.cos(lat1)*Math.cos(lat2)*Math.sin(dLon/2)**2; return 2*R*Math.asin(Math.sqrt(h)); };
     let distance = null;
     if (coords && Number.isFinite(lat) && Number.isFinite(lon)) {
       distance = haversineMeters({ lat, lon }, coords);
@@ -60,26 +81,28 @@ router.get('/:id/detail', async (req, res) => {
     let selectedStock = null;
     let medDoc = null;
     if (medicineQ) {
-      medDoc = await Medicine.findOne({
-        $or: [
-          { _id: medicineQ.match(/^[0-9a-fA-F]{24}$/) ? medicineQ : undefined },
-          { name: new RegExp(`^${medicineQ}$`, 'i') },
-          { generic_name: new RegExp(`^${medicineQ}$`, 'i') }
-        ].filter(Boolean)
-      }).lean();
+      const escapedQ = escapeRegex(medicineQ);
+      const medFilters = [
+        { name: new RegExp(`^${escapedQ}$`, 'i') },
+        { generic_name: new RegExp(`^${escapedQ}$`, 'i') }
+      ];
+      if (mongoose.isValidObjectId(medicineQ)) {
+        medFilters.unshift({ _id: medicineQ });
+      }
+      medDoc = await Medicine.findOne({ $or: medFilters }).lean();
       if (medDoc) {
-        selectedStock = await require('../models/Stock').findOne({ pharmacy: ph._id, medicine: medDoc._id }).lean();
+        selectedStock = await Stock.findOne({ pharmacy: ph._id, medicine: medDoc._id }).lean();
       }
       if (!selectedStock) {
         // fallback by name string if user searched by name not in Medicine collection
-        selectedStock = await require('../models/Stock').findOne({ pharmacy: ph._id, medicineName: new RegExp(`^${medicineQ}$`, 'i') }).lean();
+        selectedStock = await Stock.findOne({ pharmacy: ph._id, medicineName: new RegExp(`^${escapedQ}$`, 'i') }).lean();
       }
     }
 
     // If no specific medicine requested/found, return a small sample of stocks (up to 10) for the view
     let sampleStocks = null;
     if (!selectedStock) {
-      sampleStocks = await require('../models/Stock').find({ pharmacy: ph._id })
+      sampleStocks = await Stock.find({ pharmacy: ph._id })
         .sort({ updatedAt: -1 })
         .limit(10)
         .select('medicine medicineName quantity unit unitPrice lastUpdated')
@@ -186,32 +209,11 @@ router.get('/search-external', overpassLimiter, async (req, res) => {
       { $project: { _id: 1, name: 1, coords: '$address.coordinates' } }
     ]);
 
-    // Helper: Haversine distance (meters)
-    const toRad = (v) => (v * Math.PI) / 180;
-    const haversineMeters = (a, b) => {
-      const R = 6371000; // meters
-      const dLat = toRad(b.lat - a.lat);
-      const dLon = toRad(b.lon - a.lon);
-      const lat1 = toRad(a.lat);
-      const lat2 = toRad(b.lat);
-      const sinDLat = Math.sin(dLat / 2);
-      const sinDLon = Math.sin(dLon / 2);
-      const h = sinDLat * sinDLat + Math.cos(lat1) * Math.cos(lat2) * sinDLon * sinDLon;
-      return 2 * R * Math.asin(Math.sqrt(h));
-    };
-
-    // Normalize name for fuzzy equality
-    const normalize = (s) => (s || '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-
     const COORD_THRESHOLD_M = 50; // 50 meters
 
     // Build a quick index of verified pharmacies (coords + normalized name)
     const verifiedIndex = verifiedInArea.map(v => ({
-      nameN: normalize(v.name),
+      nameN: normalizeName(v.name),
       // Stored as [lon, lat]
       lon: Array.isArray(v.coords) ? v.coords[0] : null,
       lat: Array.isArray(v.coords) ? v.coords[1] : null
@@ -221,7 +223,7 @@ router.get('/search-external', overpassLimiter, async (req, res) => {
     const filtered = overpassItems.filter(item => {
       if (!item || !item.coordinates) return false; // require coords
       const itemPoint = { lat: item.coordinates.lat, lon: item.coordinates.lon };
-      const nameN = normalize(item.pharmacy_name);
+      const nameN = normalizeName(item.pharmacy_name);
       for (const v of verifiedIndex) {
         if (v.lat == null || v.lon == null) continue;
         const dist = haversineMeters(itemPoint, { lat: v.lat, lon: v.lon });
@@ -244,8 +246,8 @@ router.get('/search-external', overpassLimiter, async (req, res) => {
       osm_id: p.osm_id
     }));
 
-    // 5) Optional: inject 1-2 demo stock entries to make UI look uniform (MVP)
-    if (demo && responseItems.length > 0) {
+    // 5) Optional demo stock injection strictly disabled outside the isolated non-production demo DB
+    if (demo && isDemoDatabase() && responseItems.length > 0) {
       const injectCount = Math.min(2, responseItems.length);
       for (let i = 0; i < injectCount; i++) {
         responseItems[i].stock = { quantity: Math.floor(Math.random() * 5) + 1, demo: true };
@@ -280,18 +282,8 @@ router.get('/search-unified', async (req, res) => {
       return res.status(400).json({ success: false, message: 'medicine query is required' });
     }
 
-    // Find medicine (strict then fuzzy)
-    const med = await Medicine.findOne({
-      $or: [
-        { name: new RegExp(`^${medicineQuery}$`, 'i') },
-        { generic_name: new RegExp(`^${medicineQuery}$`, 'i') }
-      ]
-    }) || await Medicine.findOne({
-      $or: [
-        { name: new RegExp(medicineQuery, 'i') },
-        { generic_name: new RegExp(medicineQuery, 'i') }
-      ]
-    });
+    // Find medicine (strict then fuzzy, safely escaped)
+    const med = await findMedicineByQuery(medicineQuery);
 
     if (!med) {
       return res.status(200).json({ success: true, medicine: medicineQuery, results: [] });
@@ -300,8 +292,8 @@ router.get('/search-unified', async (req, res) => {
     const radiusMeters = Math.min(20000, Math.max(100, radius));
 
     // Aggregation for all verified within radius + attach stock item if any for this medicine
-    const escapedMedName = (med.name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const escapedMedGen = (med.generic_name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapedMedName = escapeRegex(med.name || '');
+    const escapedMedGen = escapeRegex(med.generic_name || '');
     const verifiedAll = await Pharmacy.aggregate([
       {
         $geoNear: {
@@ -383,26 +375,6 @@ router.get('/search-unified', async (req, res) => {
       }
     ]);
 
-    // Helper: determine open_now for verified using simple HH:MM-HH:MM strings or 'closed'
-    const isOpenNow = (opening_hours) => {
-      try {
-        if (!opening_hours || typeof opening_hours !== 'object') return null;
-        const days = ['sun','mon','tue','wed','thu','fri','sat'];
-        const now = new Date();
-        const dayKey = days[now.getDay()];
-        const rule = opening_hours[dayKey];
-        if (!rule) return null;
-        if (typeof rule === 'string' && rule.toLowerCase() === 'closed') return false;
-        const m = /^([0-2]?\d):([0-5]\d)-([0-2]?\d):([0-5]\d)$/.exec(rule);
-        if (!m) return null;
-        const toMinutes = (h, mi) => parseInt(h,10)*60 + parseInt(mi,10);
-        const nowMin = now.getHours()*60 + now.getMinutes();
-        const start = toMinutes(m[1], m[2]);
-        const end = toMinutes(m[3], m[4]);
-        return nowMin >= start && nowMin <= end;
-      } catch { return null; }
-    };
-
     // Split tiers
     const tier1 = []; // verified with stock > 0
     const tier2 = []; // verified without stock or quantity <= 0
@@ -438,20 +410,17 @@ router.get('/search-unified', async (req, res) => {
         error.message
       );
     }
-    const normalize = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\s+/g,' ').trim();
     const verifiedIndex = verifiedAll.map(v => ({
-      nameN: normalize(v.name),
+      nameN: normalizeName(v.name),
       lat: v.coordinates?.lat ?? null,
       lon: v.coordinates?.lon ?? null
     }));
-    const toRad = (v)=> (v*Math.PI)/180;
-    const haversineMeters = (a,b)=>{ const R=6371000; const dLat=toRad(b.lat-a.lat), dLon=toRad(b.lon-a.lon); const lat1=toRad(a.lat), lat2=toRad(b.lat); const h=Math.sin(dLat/2)**2 + Math.cos(lat1)*Math.cos(lat2)*Math.sin(dLon/2)**2; return 2*R*Math.asin(Math.sqrt(h)); };
     const COORD_THRESHOLD_M = 50;
 
     const unverified = overpassItems.filter(item => {
       if (!item.coordinates) return false;
       const ipt = { lat: item.coordinates.lat, lon: item.coordinates.lon };
-      const nameN = normalize(item.pharmacy_name);
+      const nameN = normalizeName(item.pharmacy_name);
       for (const v of verifiedIndex) {
         if (v.lat!=null && v.lon!=null) {
           const d = haversineMeters(ipt, { lat: v.lat, lon: v.lon });
@@ -482,8 +451,8 @@ router.get('/search-unified', async (req, res) => {
     }
     unverified.sort((a,b)=> (a.distance_m??Infinity) - (b.distance_m??Infinity));
 
-    // Optional demo stock to make UI uniform
-    if (demo && unverified.length > 0) {
+    // Optional demo stock injection strictly disabled outside isolated non-production demo DB
+    if (demo && isDemoDatabase() && unverified.length > 0) {
       const inject = Math.min(2, unverified.length);
       for (let i=0;i<inject;i++) {
         unverified[i].stock = { quantity: Math.floor(Math.random()*5)+1, demo: true };
@@ -516,18 +485,8 @@ router.get('/search', overpassLimiter, async (req, res) => {
       return res.status(400).json({ success: false, message: 'medicine query is required' });
     }
 
-    // Find medicine (strict then fuzzy)
-    const med = await Medicine.findOne({
-      $or: [
-        { name: new RegExp(`^${medicineQuery}$`, 'i') },
-        { generic_name: new RegExp(`^${medicineQuery}$`, 'i') }
-      ]
-    }) || await Medicine.findOne({
-      $or: [
-        { name: new RegExp(medicineQuery, 'i') },
-        { generic_name: new RegExp(medicineQuery, 'i') }
-      ]
-    });
+    // Find medicine (strict then fuzzy, safely escaped)
+    const med = await findMedicineByQuery(medicineQuery);
 
     if (!med) {
       // No medicine match: still return all nearby pharmacies (verified + overpass)
@@ -593,7 +552,9 @@ router.get('/search', overpassLimiter, async (req, res) => {
         lat: p.coordinates?.lat ?? null,
         lon: p.coordinates?.lon ?? null,
         verified: false,
-        distance_m: (p.coordinates?.lat != null && p.coordinates?.lon != null) ? (function(){ const toRad=(v)=> (v*Math.PI)/180; const R=6371000; const dLat=toRad(p.coordinates.lat-lat), dLon=toRad(p.coordinates.lon-lon); const lat1=toRad(lat), lat2=toRad(p.coordinates.lat); const h=Math.sin(dLat/2)**2 + Math.cos(lat1)*Math.cos(lat2)*Math.sin(dLon/2)**2; return 2*R*Math.asin(Math.sqrt(h)); })() : null,
+        distance_m: (p.coordinates?.lat != null && p.coordinates?.lon != null)
+          ? haversineMeters({ lat, lon }, { lat: p.coordinates.lat, lon: p.coordinates.lon })
+          : null,
         open_now: p.opening_hours ? !/closed/i.test(p.opening_hours) : null,
         stock: null,
         pharmacy_id: null,
@@ -607,29 +568,9 @@ router.get('/search', overpassLimiter, async (req, res) => {
       return res.status(200).json({ success: true, medicine: medicineQuery, count: results.length, results, data: results, notice: 'No matching medicine found; showing nearby pharmacies' });
     }
 
-    // Helper: determine open_now for verified using simple HH:MM-HH:MM strings or 'closed'
-    const isOpenNow = (opening_hours) => {
-      try {
-        if (!opening_hours || typeof opening_hours !== 'object') return null;
-        const days = ['sun','mon','tue','wed','thu','fri','sat'];
-        const now = new Date();
-        const dayKey = days[now.getDay()];
-        const rule = opening_hours[dayKey];
-        if (!rule) return null;
-        if (typeof rule === 'string' && rule.toLowerCase() === 'closed') return false;
-        const m = /^([0-2]?\d):([0-5]\d)-([0-2]?\d):([0-5]\d)$/.exec(rule);
-        if (!m) return null;
-        const toMinutes = (h, mi) => parseInt(h,10)*60 + parseInt(mi,10);
-        const nowMin = now.getHours()*60 + now.getMinutes();
-        const start = toMinutes(m[1], m[2]);
-        const end = toMinutes(m[3], m[4]);
-        return nowMin >= start && nowMin <= end;
-      } catch { return null; }
-    };
-
     // Step 1: verified pharmacies within radius and optional stock for the medicine
-    const escapedMedName = (med.name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const escapedMedGen = (med.generic_name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapedMedName = escapeRegex(med.name || '');
+    const escapedMedGen = escapeRegex(med.generic_name || '');
     const verifiedAll = await Pharmacy.aggregate([
       {
         $geoNear: {
@@ -723,18 +664,12 @@ router.get('/search', overpassLimiter, async (req, res) => {
     }
 
     // Dedupe: externalId match first, then proximity+name similarity
-    const normalize = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\s+/g,' ').trim();
-    const jaroWinkler = (a, b) => {
-      if (!a || !b) return 0; a=a.toLowerCase(); b=b.toLowerCase(); const m=Math.floor(Math.max(a.length,b.length)/2)-1; let matches=0, trans=0; const am=new Array(a.length).fill(false), bm=new Array(b.length).fill(false); for (let i=0;i<a.length;i++){ const s=Math.max(0,i-m), e=Math.min(i+m+1,b.length); for (let j=s;j<e;j++){ if(!bm[j]&&a[i]===b[j]){am[i]=bm[j]=true;matches++;break;}}} if(!matches) return 0; let k=0; for(let i=0;i<a.length;i++){ if(am[i]){ while(!bm[k])k++; if(a[i]!==b[k]) trans++; k++; }} trans/=2; const j=(matches/a.length + matches/b.length + (matches-trans)/matches)/3; let p=0; for(; p<Math.min(4,a.length,b.length)&&a[p]===b[p]; p++); return j + p*0.1*(1-j);
-    };
-    const toRad = (v)=> (v*Math.PI)/180;
-    const haversineMeters = (a,b)=>{ const R=6371000; const dLat=toRad(b.lat-a.lat), dLon=toRad(b.lon-a.lon); const lat1=toRad(a.lat), lat2=toRad(b.lat); const h=Math.sin(dLat/2)**2 + Math.cos(lat1)*Math.cos(lat2)*Math.sin(dLon/2)**2; return 2*R*Math.asin(Math.sqrt(h)); };
     const COORD_THRESHOLD_M = 50;
 
     const verifiedExtIds = new Set(verifiedAll.map(v => (v.externalId ? String(v.externalId) : null)).filter(Boolean));
     const verifiedIndex = verifiedAll.map(v => ({
       id: v._id,
-      nameN: normalize(v.name),
+      nameN: normalizeName(v.name),
       lat: v.coordinates?.lat ?? null,
       lon: v.coordinates?.lon ?? null
     }));
@@ -750,7 +685,7 @@ router.get('/search', overpassLimiter, async (req, res) => {
         }
         continue;
       }
-      const nameN = normalize(p.pharmacy_name);
+      const nameN = normalizeName(p.pharmacy_name);
       const pt = { lat: p.coordinates.lat, lon: p.coordinates.lon };
       let dup = false;
       for (const v of verifiedIndex) {

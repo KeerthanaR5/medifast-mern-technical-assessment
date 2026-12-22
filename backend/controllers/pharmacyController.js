@@ -1,48 +1,8 @@
 const Pharmacy = require('../models/Pharmacy');
 const { queryPharmacies } = require('../services/overpassService');
 const { LICENSE_REGEX } = require('../middlewares/verifySignUp');
-
-// Simple Jaro-Winkler similarity (lightweight, adequate for names)
-function jaroWinkler(a, b) {
-  if (!a || !b) return 0;
-  a = a.toLowerCase();
-  b = b.toLowerCase();
-  const m = Math.floor(Math.max(a.length, b.length) / 2) - 1;
-  let matches = 0, transpositions = 0;
-  const aMatch = new Array(a.length).fill(false);
-  const bMatch = new Array(b.length).fill(false);
-  for (let i = 0; i < a.length; i++) {
-    const start = Math.max(0, i - m);
-    const end = Math.min(i + m + 1, b.length);
-    for (let j = start; j < end; j++) {
-      if (!bMatch[j] && a[i] === b[j]) { aMatch[i] = bMatch[j] = true; matches++; break; }
-    }
-  }
-  if (matches === 0) return 0;
-  let k = 0;
-  for (let i = 0; i < a.length; i++) {
-    if (aMatch[i]) { while (!bMatch[k]) k++; if (a[i] !== b[k]) transpositions++; k++; }
-  }
-  transpositions /= 2;
-  const jaro = (matches / a.length + matches / b.length + (matches - transpositions) / matches) / 3;
-  // Winkler prefix boost up to 4
-  let prefix = 0; const maxPrefix = 4;
-  for (; prefix < Math.min(maxPrefix, a.length, b.length) && a[prefix] === b[prefix]; prefix++);
-  return jaro + prefix * 0.1 * (1 - jaro);
-}
-
-function normalizeName(s) {
-  return (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-function proximityScore(meters) {
-  if (meters == null) return 0;
-  if (meters <= 20) return 1;
-  if (meters <= 50) return 0.9;
-  if (meters <= 100) return 0.7;
-  if (meters <= 200) return 0.5;
-  return 0.0;
-}
+const { normalizeName, jaroWinkler, haversineMeters, proximityScore } = require('../utils/matching');
+const { escapeRegex } = require('../utils/security');
 
 async function registerPharmacy(req, res) {
   try {
@@ -53,7 +13,8 @@ async function registerPharmacy(req, res) {
     const licenseNumber = body.licenseNumber;
     const isManual = Boolean(body.isManual);
     const ownerName = body.ownerName; // accepted but not stored separately (owner is from auth)
-    const contactRaw = body.contact; // string; optional
+    const contactPhone = body.contact_info?.phone || body.contactPhone || body.contact || undefined;
+    const contactEmail = body.contact_info?.email || body.contactEmail || undefined;
     // address may be a final string (new) or an object (old). We keep street = final string for display.
     const address = typeof body.address === 'string'
       ? { street: body.address, city: null, state: null, postcode: null, country: 'India' }
@@ -120,14 +81,7 @@ async function registerPharmacy(req, res) {
       const nameSim = jaroWinkler(nameN, cName);
       let dist = null;
       if (c.coordinates?.lat != null && c.coordinates?.lon != null) {
-        // Haversine to compute distance roughly
-        const R = 6371000; // m
-        const toRad = (v) => (v * Math.PI) / 180;
-        const dLat = toRad(c.coordinates.lat - lat);
-        const dLon = toRad(c.coordinates.lon - lon);
-        const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat)) * Math.cos(toRad(c.coordinates.lat)) * Math.sin(dLon/2)**2;
-        const d = 2 * R * Math.asin(Math.sqrt(a));
-        dist = d;
+        dist = haversineMeters({ lat, lon }, { lat: c.coordinates.lat, lon: c.coordinates.lon });
       }
       const prox = proximityScore(dist);
       // Weighted score: proximity 0.6, name 0.4
@@ -198,7 +152,8 @@ async function registerPharmacy(req, res) {
         coordinates: [Number(lon), Number(lat)]
       },
       contact_info: {
-        phone: contactRaw || undefined
+        phone: contactPhone ? String(contactPhone).trim() : undefined,
+        email: contactEmail ? String(contactEmail).trim() : undefined
       },
       addressNormalized: addrNorm,
       location: { type: 'Point', coordinates: [Number(lon), Number(lat)] },
@@ -248,7 +203,7 @@ async function getMedicinesAutocomplete(req, res) {
     }
 
     const Medicine = require('../models/Medicine');
-    const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapedQuery = escapeRegex(query);
     const matcher = new RegExp(escapedQuery, 'i');
     const medicines = await Medicine.find({
       $or: [

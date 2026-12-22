@@ -3,6 +3,7 @@ const Pharmacy = require('../models/Pharmacy');
 const User = require('../models/User');
 const { queryPharmacies, getElementById } = require('../services/overpassService');
 const { sendApproved, sendRejected } = require('../services/notificationService');
+const { normalizeName, jaroWinkler, haversineMeters, proximityScore } = require('../utils/matching');
 
 async function notifyApproved(ph) {
   if (!ph?.owner) return;
@@ -43,12 +44,6 @@ async function listPending(req, res) {
   }
 }
 
-// Helper to compute best candidate on demand
-function normalizeName(s) { return (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim(); }
-function jaroWinkler(a, b) {
-  if (!a || !b) return 0; a=a.toLowerCase(); b=b.toLowerCase(); const m=Math.floor(Math.max(a.length,b.length)/2)-1; let matches=0, trans=0; const am=new Array(a.length).fill(false), bm=new Array(b.length).fill(false); for (let i=0;i<a.length;i++){ const s=Math.max(0,i-m), e=Math.min(i+m+1,b.length); for (let j=s;j<e;j++){ if(!bm[j]&&a[i]===b[j]){am[i]=bm[j]=true;matches++;break;}}} if(!matches) return 0; let k=0; for(let i=0;i<a.length;i++){ if(am[i]){ while(!bm[k])k++; if(a[i]!==b[k]) trans++; k++; }} trans/=2; const j=(matches/a.length + matches/b.length + (matches-trans)/matches)/3; let p=0; for(; p<Math.min(4,a.length,b.length)&&a[p]===b[p]; p++); return j + p*0.1*(1-j); }
-function proximityScore(m){ if(m==null) return 0; if(m<=20) return 1; if(m<=50) return 0.9; if(m<=100) return 0.7; if(m<=200) return 0.5; return 0; }
-
 async function computeBestCandidate(ph) {
   if (!ph?.location?.coordinates || ph.location.coordinates.length !== 2) return null;
   const [lon, lat] = ph.location.coordinates;
@@ -56,14 +51,14 @@ async function computeBestCandidate(ph) {
   const nameN = normalizeName(ph.name);
   let best = null;
   for (const c of candidates) {
-    const cName = normalizeName(c.pharmacy_name||'');
+    const cName = normalizeName(c.pharmacy_name || '');
     const nameSim = jaroWinkler(nameN, cName);
-    let dist=null; if (c.coordinates?.lat!=null && c.coordinates?.lon!=null){
-      const R=6371000, toRad=(v)=>(v*Math.PI)/180; const dLat=toRad(c.coordinates.lat-lat), dLon=toRad(c.coordinates.lon-lon);
-      const a=Math.sin(dLat/2)**2 + Math.cos(toRad(lat))*Math.cos(toRad(c.coordinates.lat))*Math.sin(dLon/2)**2; dist=2*R*Math.asin(Math.sqrt(a));
+    let dist = null;
+    if (c.coordinates?.lat != null && c.coordinates?.lon != null) {
+      dist = haversineMeters({ lat, lon }, { lat: c.coordinates.lat, lon: c.coordinates.lon });
     }
-    const score = 0.6*proximityScore(dist) + 0.4*nameSim;
-    if (!best || score>best.score) best={ candidate:c, score, distance:dist };
+    const score = 0.6 * proximityScore(dist) + 0.4 * nameSim;
+    if (!best || score > best.score) best = { candidate: c, score, distance: dist };
   }
   return best;
 }
@@ -71,6 +66,9 @@ async function computeBestCandidate(ph) {
 // GET /api/admin/pharmacies/:id
 async function getPharmacyDetail(req, res) {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'Invalid pharmacy id' });
+    }
     const ph = await Pharmacy.findById(req.params.id).lean();
     if (!ph) return res.status(404).json({ success:false, message:'Not found' });
 
@@ -113,6 +111,9 @@ try {
 // PUT /api/admin/pharmacies/:id/approve
 async function approvePharmacy(req, res) {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'Invalid pharmacy id' });
+    }
     const ph = await Pharmacy.findById(req.params.id);
     if (!ph) return res.status(404).json({ success:false, message:'Not found' });
 
@@ -217,6 +218,9 @@ async function approvePharmacy(req, res) {
 
 async function rejectPharmacy(req, res) {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'Invalid pharmacy id' });
+    }
     const ph = await Pharmacy.findById(req.params.id);
     if (!ph) return res.status(404).json({ success:false, message:'Not found' });
     const { reviewNote } = req.body || {};
@@ -274,6 +278,9 @@ module.exports = { listPending, getPharmacyDetail, approvePharmacy, rejectPharma
 // GET /api/admin/pharmacies/:id/audit
 async function getAudit(req, res) {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'Invalid pharmacy id' });
+    }
     const ph = await Pharmacy.findById(req.params.id).select({ auditTrail: 1, name: 1 }).lean();
     if (!ph) return res.status(404).json({ success:false, message:'Not found' });
     res.json({ success:true, data: ph.auditTrail || [] });

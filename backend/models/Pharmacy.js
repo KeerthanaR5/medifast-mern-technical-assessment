@@ -25,8 +25,7 @@ const PharmacySchema = new mongoose.Schema({
     country: { type: String, default: 'India' },
     // Deprecated in favor of GeoJSON 'location', but kept for compatibility
     coordinates: {
-      type: [Number], // [lon, lat]
-      index: '2dsphere'
+      type: [Number] // [lon, lat]
     }
   },
 

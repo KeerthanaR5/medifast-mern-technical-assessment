@@ -90,8 +90,22 @@ const requireAdmin = (req, res, next) => {
 // Public routes
 router.get('/health', healthCheck);
 
-// Test email endpoint (for debugging email configuration)
-router.post('/test-email', testEmail);
+// Test email endpoint (development/non-production + admin only)
+router.post(
+  '/test-email',
+  (req, res, next) => {
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(404).json({
+        success: false,
+        message: 'Route not found'
+      });
+    }
+    next();
+  },
+  authenticateToken,
+  requireAdmin,
+  testEmail
+);
 
 // NEW: Homepage statistics endpoint (for animated counters)
 router.get('/stats', statsLimiter, getHomeStats);

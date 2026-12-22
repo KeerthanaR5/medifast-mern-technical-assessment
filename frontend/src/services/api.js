@@ -41,7 +41,15 @@ api.interceptors.response.use(
     const originalRequest = error.config;
 
     // If unauthorized, try token refresh flow (once) using promise chain
-    if (error.response && error.response.status === 401 && !originalRequest._retry) {
+    // Skip refresh on login/register/refresh endpoints so real auth errors surface directly
+    const reqUrl = String(originalRequest?.url || '');
+    const skipRefresh =
+      reqUrl.includes('/auth/login') ||
+      reqUrl.includes('/auth/register') ||
+      reqUrl.includes('/auth/quick-register') ||
+      reqUrl.includes('/auth/refresh');
+
+    if (error.response && error.response.status === 401 && !originalRequest._retry && !skipRefresh) {
       originalRequest._retry = true;
 
       const refreshClient = axios.create({ baseURL: API_BASE_URL, timeout: 30000 });
@@ -125,10 +133,14 @@ export const authAPI = {
    */
   login: async (credentials) => {
     try {
-      const response = await api.post('/auth/login', {
-        email: credentials.email,
-        password: credentials.password
-      });
+      const response = await api.post(
+        '/auth/login',
+        {
+          email: credentials.email,
+          password: credentials.password
+        },
+        { withCredentials: true }
+      );
       
       // Store auth data on successful login
       if (response.data.success && response.data.token) {
@@ -149,13 +161,19 @@ export const authAPI = {
    */
   register: async (userData) => {
     try {
-      const response = await api.post('/auth/register', {
-        fullName: userData.fullName,
-        email: userData.email,
-        password: userData.password,
-        phone: userData.phone,
-        userType: userData.userType || 'patient'
-      });
+      const role = userData.role || (userData.userType === 'pharmacy' ? 'pharmacy' : 'customer');
+      const response = await api.post(
+        '/auth/register',
+        {
+          fullName: userData.fullName,
+          email: userData.email,
+          password: userData.password,
+          phone: userData.phone,
+          role,
+          userType: role === 'pharmacy' ? 'pharmacy' : 'patient'
+        },
+        { withCredentials: true }
+      );
       
       // Store auth data on successful registration
       if (response.data.success && response.data.token) {
@@ -180,7 +198,7 @@ export const authAPI = {
    */
   quickRegister: async (userData) => {
     try {
-      const response = await api.post('/auth/quick-register', userData);
+      const response = await api.post('/auth/quick-register', userData, { withCredentials: true });
       
       if (response.data.success && response.data.token) {
         sessionStorage.setItem('authToken', response.data.token);
@@ -216,10 +234,11 @@ export const authAPI = {
    */
   refreshToken: async () => {
     try {
-      const response = await api.post('/auth/refresh');
+      const response = await api.post('/auth/refresh', {}, { withCredentials: true });
       
       if (response.data.success && response.data.token) {
-        localStorage.setItem('authToken', response.data.token);
+        sessionStorage.setItem('authToken', response.data.token);
+        sessionStorage.setItem('token', response.data.token);
       }
       
       return response.data;
@@ -233,7 +252,7 @@ export const authAPI = {
    */
   logout: async () => {
     try {
-      await api.post('/auth/logout');
+      await api.post('/auth/logout', {}, { withCredentials: true });
     } catch (error) {
       console.error('Logout API error:', error);
       // Continue with local cleanup even if API call fails
@@ -296,9 +315,10 @@ export const authAPI = {
     try {
       const response = await api.put('/auth/profile', profileData);
       
-      // Update local storage with new user data
+      // Keep sessionStorage in sync with updated user data
       if (response.data.success && response.data.user) {
-        localStorage.setItem('userData', JSON.stringify(response.data.user));
+        sessionStorage.setItem('userData', JSON.stringify(response.data.user));
+        sessionStorage.setItem('user', JSON.stringify(response.data.user));
       }
       
       return response.data;
@@ -458,6 +478,16 @@ export const mapsAPI = {
 // HOMEPAGE & STATISTICS API
 // ===============================================
 
+export const getApiErrorMessage = (error, fallback = 'An unexpected error occurred') => {
+  if (!error) return fallback;
+  return (
+    error?.data?.message ||
+    error?.response?.data?.message ||
+    error?.message ||
+    fallback
+  );
+};
+
 export const statsAPI = {
   /**
    * Get homepage statistics
@@ -467,16 +497,10 @@ export const statsAPI = {
       const response = await api.get('/stats');
       return response.data;
     } catch (error) {
-      // Return default stats if API fails
       console.error('Error fetching stats:', error);
       return {
         success: false,
-        data: {
-          totalUsers: 10000,
-          pharmacies: 500,
-          medicines: 50000,
-          support: '24/7'
-        }
+        data: null
       };
     }
   },
@@ -625,52 +649,10 @@ export const pharmacyAPI = {
   }
 };
 
-// ===============================================
-// FUTURE MEDICINE API (PLACEHOLDER)
-// ===============================================
-
 export const medicineAPI = {
-  /**
-   * Search medicines
-   */
-  searchMedicines: async (query, filters = {}) => {
-    try {
-      const params = { q: query, ...filters };
-      const response = await api.get('/medicines/search', { params });
-      return response.data;
-    } catch (error) {
-      throw error;
-    }
-  },
-
-  /**
-   * Get medicine details
-   */
-  getMedicineDetails: async (medicineId) => {
-    try {
-      const response = await api.get(`/medicines/${medicineId}`);
-      return response.data;
-    } catch (error) {
-      throw error;
-    }
-  },
-
-  /**
-   * Check medicine availability
-   */
-  checkAvailability: async (medicineId, location = null) => {
-    try {
-      const params = { medicineId };
-      if (location) {
-        params.lat = location.lat;
-        params.lng = location.lng;
-      }
-      
-      const response = await api.get('/medicines/availability', { params });
-      return response.data;
-    } catch (error) {
-      throw error;
-    }
+  autocomplete: async (query) => {
+    const response = await api.get('/medicines/autocomplete', { params: { query } });
+    return response.data;
   }
 };
 

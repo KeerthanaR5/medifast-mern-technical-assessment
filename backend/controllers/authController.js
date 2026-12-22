@@ -5,6 +5,55 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const nodemailer = require('nodemailer');
 const rateLimit = require('express-rate-limit');
+const { escapeHtml } = require('../utils/security');
+const Pharmacy = require('../models/Pharmacy');
+
+const ALLOWED_PUBLIC_ROLES = new Set(['customer', 'pharmacy']);
+const ALLOWED_ADDRESS_FIELDS = ['street', 'city', 'state', 'zipCode', 'country'];
+const ALLOWED_PREFERENCE_FIELDS = ['language', 'notifications', 'location'];
+
+function sanitizeAddress(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const clean = {};
+  for (const key of ALLOWED_ADDRESS_FIELDS) {
+    if (raw[key] !== undefined) {
+      clean[key] = raw[key] === null ? '' : String(raw[key]).trim();
+    }
+  }
+  if (
+    Array.isArray(raw.coordinates) &&
+    raw.coordinates.length === 2 &&
+    raw.coordinates.every(n => typeof n === 'number' && Number.isFinite(n))
+  ) {
+    clean.coordinates = [raw.coordinates[0], raw.coordinates[1]];
+  }
+  return clean;
+}
+
+function sanitizePreferences(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const clean = {};
+  if (typeof raw.language === 'string' && raw.language.trim()) {
+    clean.language = raw.language.trim().slice(0, 16);
+  }
+  if (typeof raw.notifications === 'boolean') {
+    clean.notifications = raw.notifications;
+  }
+  if (typeof raw.location === 'boolean') {
+    clean.location = raw.location;
+  }
+  return clean;
+}
+
+function normalizePublicRole(roleInput, userTypeInput) {
+  const candidate = roleInput ?? (userTypeInput === 'patient' ? 'customer' : userTypeInput);
+  if (candidate == null || candidate === '') return 'customer';
+  const mapped = candidate === 'pharmacy_owner' || candidate === 'pharmacy'
+    ? 'pharmacy'
+    : (candidate === 'patient' || candidate === 'customer' ? 'customer' : String(candidate).toLowerCase().trim());
+  if (!ALLOWED_PUBLIC_ROLES.has(mapped)) return null;
+  return mapped;
+}
 
 // Configure email transporter
 // Configure email transporter with SMTP settings
@@ -31,7 +80,10 @@ const createEmailTransporter = () => {
         pass: process.env.EMAIL_PASSWORD
       },
       tls: {
-        rejectUnauthorized: false // Only for development/testing
+        rejectUnauthorized:
+          process.env.NODE_ENV === 'production'
+            ? true
+            : process.env.SMTP_ALLOW_SELF_SIGNED !== 'true'
       }
     });
 
@@ -147,7 +199,7 @@ const sendWelcomeEmail = async (user) => {
           </div>
           
           <div style="background: #f8fafc; padding: 30px; border-radius: 0 0 10px 10px;">
-            <h2 style="color: #1e293b; margin-top: 0;">Hello ${user.fullName}!</h2>
+            <h2 style="color: #1e293b; margin-top: 0;">Hello ${escapeHtml(user.fullName)}!</h2>
             <p style="color: #64748b; line-height: 1.6;">
               Thank you for joining MediFast! Your account has been successfully created and you're now part of our healthcare community.
             </p>
@@ -193,7 +245,7 @@ const sendWelcomeEmail = async (user) => {
 // User Registration
 const register = async (req, res) => {
   try {
-    const { fullName, email, password, phone, role, address, pharmacyDetails } = req.body;
+    const { fullName, email, password, phone, role, userType, address, pharmacyDetails } = req.body;
 
     // Enhanced validation
     if (!fullName || !email || !password || !phone) {
@@ -254,16 +306,23 @@ const register = async (req, res) => {
       }
     }
 
-    // Create user data object
-    const normalizedRole = role === 'pharmacy_owner' ? 'pharmacy' : (role || 'customer');
+    // Allowlist public registration roles (never allow self-registration as admin)
+    const normalizedRole = normalizePublicRole(role, userType);
+    if (!normalizedRole) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid account role. Only customer and pharmacy registrations are allowed.'
+      });
+    }
+
     const userData = {
       fullName: fullName.trim(),
       email: email.toLowerCase().trim(),
       password: password,
       phone,
       role: normalizedRole,
-      userType: normalizedRole === 'pharmacy' ? 'pharmacy' : (normalizedRole === 'admin' ? 'admin' : 'patient'), // Frontend compatibility
-      address,
+      userType: normalizedRole === 'pharmacy' ? 'pharmacy' : 'patient', // Frontend compatibility
+      address: sanitizeAddress(address),
       isActive: true,
       emailVerified: false,
       createdAt: new Date(),
@@ -381,14 +440,30 @@ const login = async (req, res) => {
       });
     }
 
+    // Enforce temporary account lockout after repeated failed attempts
+    if (user.isLocked) {
+      return res.status(423).json({
+        success: false,
+        message: 'Account is temporarily locked due to multiple failed login attempts. Please try again later.',
+        lockUntil: user.lockUntil
+      });
+    }
+
     // Check password
     const isPasswordValid = await user.comparePassword(password);
     if (!isPasswordValid) {
-      // Increment failed login attempts (implement rate limiting)
+      await user.incLoginAttempts();
       return res.status(401).json({
         success: false,
         message: 'Invalid email or password'
       });
+    }
+
+    // Reset failed login counter on successful authentication
+    if (user.loginAttempts > 0 || user.lockUntil) {
+      await user.resetLoginAttempts();
+      user.loginAttempts = 0;
+      user.lockUntil = undefined;
     }
 
     // Update last login
@@ -509,14 +584,23 @@ const quickRegister = async (req, res) => {
       }
     }
 
+    // Allowlist public quick-registration roles
+    const normalizedRole = normalizePublicRole(req.body.role, userType);
+    if (!normalizedRole) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid account role. Only customer and pharmacy registrations are allowed.'
+      });
+    }
+
     // Create user data object
     const userData = {
       fullName: fullName.trim(),
       email: email.toLowerCase().trim(),
       password: password,
       phone,
-      role: userType === 'pharmacy' ? 'pharmacy' : 'customer',
-      userType: userType || 'patient', // For frontend compatibility
+      role: normalizedRole,
+      userType: normalizedRole === 'pharmacy' ? 'pharmacy' : 'patient', // For frontend compatibility
       isActive: true,
       emailVerified: false,
       createdAt: new Date(),
@@ -686,22 +770,17 @@ const forgotPassword = async (req, res) => {
       });
     }
 
+    const genericResetResponse = {
+      success: true,
+      message: 'If an account with that email exists, a password reset link has been sent'
+    };
+
     // Find user by email
     const user = await User.findOne({ email: email.toLowerCase().trim() });
     
-    if (!user) {
-      // Return success even if user doesn't exist (security best practice)
-      return res.status(200).json({
-        success: true,
-        message: 'If an account with that email exists, a password reset link has been sent'
-      });
-    }
-
-    if (!user.isActive) {
-      return res.status(400).json({
-        success: false,
-        message: 'Account is deactivated. Please contact support.'
-      });
+    if (!user || !user.isActive) {
+      // Return identical message whether account exists or is inactive (prevents enumeration)
+      return res.status(200).json(genericResetResponse);
     }
 
     // Generate reset token and expiry
@@ -719,6 +798,15 @@ const forgotPassword = async (req, res) => {
     // Send password reset email
     try {
       const transporter = createEmailTransporter();
+      if (!transporter) {
+        user.passwordResetToken = undefined;
+        user.passwordResetExpires = undefined;
+        await user.save();
+        return res.status(503).json({
+          success: false,
+          message: 'Password reset email service is temporarily unavailable.'
+        });
+      }
       
       const mailOptions = {
         from: `"MediFast Security" <${process.env.EMAIL_FROM || process.env.EMAIL_USER}>`,
@@ -734,12 +822,12 @@ const forgotPassword = async (req, res) => {
             <div style="background: #f8fafc; padding: 30px; border-radius: 0 0 10px 10px;">
               <h2 style="color: #1e293b; margin-top: 0;">Reset Your Password</h2>
               <p style="color: #64748b; line-height: 1.6;">
-                Hello ${user.fullName},<br><br>
+                Hello ${escapeHtml(user.fullName)},<br><br>
                 We received a request to reset your password for your MediFast account. Click the button below to reset your password:
               </p>
               
               <div style="text-align: center; margin: 30px 0;">
-                <a href="${resetURL}" style="
+                <a href="${escapeHtml(resetURL)}" style="
                   background: linear-gradient(135deg, #667eea, #764ba2);
                   color: white;
                   padding: 15px 30px;
@@ -753,7 +841,7 @@ const forgotPassword = async (req, res) => {
               
               <p style="color: #64748b; font-size: 14px; line-height: 1.6;">
                 If the button doesn't work, copy and paste this link into your browser:<br>
-                <a href="${resetURL}" style="color: #667eea; word-break: break-all;">${resetURL}</a>
+                <a href="${escapeHtml(resetURL)}" style="color: #667eea; word-break: break-all;">${escapeHtml(resetURL)}</a>
               </p>
               
               <div style="background: #fef2f2; padding: 15px; border-radius: 8px; margin: 20px 0; border-left: 4px solid #ef4444;">
@@ -784,10 +872,7 @@ const forgotPassword = async (req, res) => {
       });
     }
 
-    res.status(200).json({
-      success: true,
-      message: 'Password reset email sent successfully'
-    });
+    res.status(200).json(genericResetResponse);
 
   } catch (error) {
     console.error('Forgot password error:', error);
@@ -850,53 +935,54 @@ const resetPassword = async (req, res) => {
     // Send confirmation email
     try {
       const transporter = createEmailTransporter();
-      
-      const mailOptions = {
-        from: `"MediFast Security" <${process.env.EMAIL_FROM || process.env.EMAIL_USER}>`,
-        to: user.email,
-        subject: 'MediFast - Password Changed Successfully',
-        html: `
-          <div style="max-width: 600px; margin: 0 auto; padding: 20px; font-family: Arial, sans-serif;">
-            <div style="background: linear-gradient(135deg, #10b981, #059669); padding: 30px; text-align: center; border-radius: 10px 10px 0 0;">
-              <h1 style="color: white; margin: 0;">🏥 MediFast</h1>
-              <p style="color: rgba(255,255,255,0.9); margin: 10px 0 0 0;">Password Changed Successfully</p>
-            </div>
-            
-            <div style="background: #f8fafc; padding: 30px; border-radius: 0 0 10px 10px;">
-              <h2 style="color: #1e293b; margin-top: 0;">✅ Password Updated</h2>
-              <p style="color: #64748b; line-height: 1.6;">
-                Hello ${user.fullName},<br><br>
-                Your password has been successfully changed. You can now log in to your MediFast account with your new password.
-              </p>
-              
-              <div style="text-align: center; margin: 30px 0;">
-                <a href="${process.env.FRONTEND_URL}" style="
-                  background: linear-gradient(135deg, #10b981, #059669);
-                  color: white;
-                  padding: 12px 30px;
-                  text-decoration: none;
-                  border-radius: 25px;
-                  font-weight: bold;
-                  display: inline-block;
-                ">Login to MediFast</a>
+      if (transporter) {
+        const mailOptions = {
+          from: `"MediFast Security" <${process.env.EMAIL_FROM || process.env.EMAIL_USER}>`,
+          to: user.email,
+          subject: 'MediFast - Password Changed Successfully',
+          html: `
+            <div style="max-width: 600px; margin: 0 auto; padding: 20px; font-family: Arial, sans-serif;">
+              <div style="background: linear-gradient(135deg, #10b981, #059669); padding: 30px; text-align: center; border-radius: 10px 10px 0 0;">
+                <h1 style="color: white; margin: 0;">🏥 MediFast</h1>
+                <p style="color: rgba(255,255,255,0.9); margin: 10px 0 0 0;">Password Changed Successfully</p>
               </div>
               
-              <div style="background: #fef2f2; padding: 15px; border-radius: 8px; margin: 20px 0; border-left: 4px solid #ef4444;">
-                <p style="color: #dc2626; margin: 0; font-size: 14px; font-weight: 500;">
-                  ⚠️ If you didn't make this change, please contact our support team immediately.
+              <div style="background: #f8fafc; padding: 30px; border-radius: 0 0 10px 10px;">
+                <h2 style="color: #1e293b; margin-top: 0;">✅ Password Updated</h2>
+                <p style="color: #64748b; line-height: 1.6;">
+                  Hello ${escapeHtml(user.fullName)},<br><br>
+                  Your password has been successfully changed. You can now log in to your MediFast account with your new password.
+                </p>
+                
+                <div style="text-align: center; margin: 30px 0;">
+                  <a href="${escapeHtml(process.env.FRONTEND_URL || '')}" style="
+                    background: linear-gradient(135deg, #10b981, #059669);
+                    color: white;
+                    padding: 12px 30px;
+                    text-decoration: none;
+                    border-radius: 25px;
+                    font-weight: bold;
+                    display: inline-block;
+                  ">Login to MediFast</a>
+                </div>
+                
+                <div style="background: #fef2f2; padding: 15px; border-radius: 8px; margin: 20px 0; border-left: 4px solid #ef4444;">
+                  <p style="color: #dc2626; margin: 0; font-size: 14px; font-weight: 500;">
+                    ⚠️ If you didn't make this change, please contact our support team immediately.
+                  </p>
+                </div>
+                
+                <p style="color: #9ca3af; font-size: 12px; margin-top: 20px; padding-top: 20px; border-top: 1px solid #e5e7eb;">
+                  Password changed on ${new Date().toLocaleString()}<br>
+                  Support: support@medifast.com | 1800-MEDIFAST
                 </p>
               </div>
-              
-              <p style="color: #9ca3af; font-size: 12px; margin-top: 20px; padding-top: 20px; border-top: 1px solid #e5e7eb;">
-                Password changed on ${new Date().toLocaleString()}<br>
-                Support: support@medifast.com | 1800-MEDIFAST
-              </p>
             </div>
-          </div>
-        `
-      };
-      
-      await transporter.sendMail(mailOptions);
+          `
+        };
+        
+        await transporter.sendMail(mailOptions);
+      }
     } catch (emailError) {
       console.error('Error sending password change confirmation:', emailError);
       // Don't fail the request if email fails
@@ -1018,20 +1104,38 @@ const getDashboardData = async (req, res) => {
 const updateProfile = async (req, res) => {
   try {
     const user = req.user;
-    const updates = req.body;
+    const updates = req.body || {};
 
-    // Allowed update fields
-    const allowedUpdates = ['fullName', 'phone', 'address', 'preferences'];
-    const updateData = {};
-
-    allowedUpdates.forEach(field => {
-      if (updates[field] !== undefined) {
-        updateData[field] = updates[field];
+    if (updates.fullName !== undefined) {
+      const name = String(updates.fullName).trim();
+      if (!name) {
+        return res.status(400).json({ success: false, message: 'Full name cannot be empty' });
       }
-    });
+      user.fullName = name;
+    }
 
-    // Update user
-    Object.assign(user, updateData);
+    if (updates.phone !== undefined) {
+      const phone = String(updates.phone).trim();
+      if (!/^[0-9]{10}$/.test(phone)) {
+        return res.status(400).json({ success: false, message: 'Please provide a valid 10-digit phone number' });
+      }
+      user.phone = phone;
+    }
+
+    if (updates.address !== undefined) {
+      const cleanAddress = sanitizeAddress(updates.address);
+      if (cleanAddress) {
+        user.address = { ...(user.address?.toObject ? user.address.toObject() : user.address), ...cleanAddress };
+      }
+    }
+
+    if (updates.preferences !== undefined) {
+      const cleanPrefs = sanitizePreferences(updates.preferences);
+      if (cleanPrefs) {
+        user.preferences = { ...(user.preferences?.toObject ? user.preferences.toObject() : user.preferences), ...cleanPrefs };
+      }
+    }
+
     await user.save();
 
     res.status(200).json({
@@ -1042,6 +1146,19 @@ const updateProfile = async (req, res) => {
 
   } catch (error) {
     console.error('Update profile error:', error);
+    if (error.name === 'ValidationError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Validation failed',
+        errors: Object.values(error.errors).map(e => e.message)
+      });
+    }
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: 'Phone number is already in use by another account'
+      });
+    }
     res.status(500).json({
       success: false,
       message: 'Error updating profile'
@@ -1053,22 +1170,18 @@ const updateProfile = async (req, res) => {
 const updatePreferences = async (req, res) => {
   try {
     const user = req.user;
-    const { preferences } = req.body;
+    const { preferences } = req.body || {};
 
-    if (!preferences || typeof preferences !== 'object') {
+    const cleanPrefs = sanitizePreferences(preferences);
+    if (!cleanPrefs) {
       return res.status(400).json({
         success: false,
         message: 'Invalid preferences data'
       });
     }
 
-    // Initialize preferences if not exists
-    if (!user.preferences) {
-      user.preferences = {};
-    }
-
-    // Update preferences
-    user.preferences = { ...user.preferences, ...preferences };
+    const existing = user.preferences?.toObject ? user.preferences.toObject() : (user.preferences || {});
+    user.preferences = { ...existing, ...cleanPrefs };
     await user.save();
 
     res.status(200).json({
@@ -1093,10 +1206,7 @@ const getHomeStats = async (req, res) => {
     const [totalUsers, verifiedPharmacies, medicineCount] =
       await Promise.all([
         User.countDocuments({ role: 'customer' }),
-        User.countDocuments({
-          role: 'pharmacy',
-          'pharmacyDetails.verified': true
-        }),
+        Pharmacy.countDocuments({ verified: 'manual' }),
         Medicine.countDocuments()
       ]);
 

@@ -1,15 +1,18 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { Search, MapPin, CheckCircle, AlertCircle, ShieldCheck, X } from 'lucide-react';
-import api from '../services/api';
+import api, { getApiErrorMessage } from '../services/api';
 import { useLocationContext } from '../contexts/LocationContext';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 const RADIUS_OPTIONS = [3, 5, 10, 20];
 
 export default function MedicineSearch() {
   const { lat, lon, source, geoSupported, getHighAccuracy, fetchAreaSuggestions, selectArea } = useLocationContext();
   const navigate = useNavigate();
-  const [medicine, setMedicine] = useState('');
+  const location = useLocation();
+  const initialQuery = useMemo(() => new URLSearchParams(location.search).get('medicine') || '', [location.search]);
+  const [medicine, setMedicine] = useState(initialQuery);
+  const [actionNotice, setActionNotice] = useState('');
   const [radiusKm, setRadiusKm] = useState(3);
   const [useDemoLocation, setUseDemoLocation] = useState(true);
   const [customCoordsEnabled, setCustomCoordsEnabled] = useState(false);
@@ -147,7 +150,7 @@ export default function MedicineSearch() {
     } catch (e) {
       setSearch({
         loading: false,
-        error: e?.response?.data?.message || e?.message || 'Search failed',
+        error: getApiErrorMessage(e, 'Search failed'),
         results: []
       });
     }
@@ -160,14 +163,14 @@ export default function MedicineSearch() {
   };
 
   const openReserveModal = (item) => {
+    setActionNotice('');
     if (!api.utils.isAuthenticated()) {
-      alert('Please log in with a customer account to make a reservation.');
-      window.location.href = '/login';
+      navigate('/', { state: { showAuthModal: true, authType: 'login' } });
       return;
     }
     const currentUser = api.utils.getCurrentUser();
     if (currentUser && currentUser.role && currentUser.role !== 'customer') {
-      alert(`You are logged in as '${currentUser.role}'. Reservations can only be placed by customer accounts. Please log in as a customer.`);
+      setActionNotice(`You are logged in as '${currentUser.role}'. Reservations can only be placed by customer accounts.`);
       return;
     }
     if (!item?.verified || !item?.pharmacy_id || !item?.stock?.quantity) return;
@@ -235,7 +238,7 @@ export default function MedicineSearch() {
       setReserveModal((prev) => ({
         ...prev,
         busy: false,
-        error: e?.data?.message || e?.message || e?.response?.data?.message || 'Failed to create reservation'
+        error: getApiErrorMessage(e, 'Failed to create reservation')
       }));
     }
   };
@@ -477,6 +480,11 @@ export default function MedicineSearch() {
           </div>
 
           {/* Notifications and Errors */}
+          {actionNotice && (
+            <div style={{ color: '#991b1b', background: '#fee2e2', padding: '8px 12px', borderRadius: 6, fontSize: 13, marginTop: 8 }}>
+              {actionNotice}
+            </div>
+          )}
           {search.notice && (
             <div style={{ color: '#92400e', background: '#fef3c7', padding: '8px 12px', borderRadius: 6, fontSize: 13, marginTop: 8 }}>
               {search.notice}
@@ -687,7 +695,7 @@ export default function MedicineSearch() {
               <div>
                 <div style={{ textAlign: 'center', padding: '16px 0' }}>
                   <CheckCircle size={48} color="#10b981" style={{ margin: '0 auto 12px auto' }} />
-                  <h4 style={{ margin: '0 0 8px 0', fontSize: 18, color: '#065f46' }}>Reservation Confirmed!</h4>
+                  <h4 style={{ margin: '0 0 8px 0', fontSize: 18, color: '#065f46' }}>Reservation Created (Pending)</h4>
                   <p style={{ fontSize: 13, color: '#475569', margin: '0 0 16px 0' }}>
                     Your reservation has been created with status <strong>Pending</strong>. You can view reservation details, countdown timer, and manage it in My Reservations.
                   </p>

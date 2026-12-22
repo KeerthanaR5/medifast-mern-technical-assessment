@@ -3,6 +3,7 @@ import { motion, useInView } from 'framer-motion';
 import { Typewriter } from 'react-simple-typewriter';
 
 import AuthModal from '../Auth/AuthModal';
+import { statsAPI } from '../../services/api';
 
 import './Homepage.css';
 
@@ -10,6 +11,14 @@ const Homepage = ({ onLogin, onRegister, apiStatus, initialAuthModal, initialAut
   const [mouse, setMouse] = useState({ x: 0, y: 0 });
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authType, setAuthType] = useState('login');
+  const [quickQuery, setQuickQuery] = useState('');
+  const [quickHint, setQuickHint] = useState('');
+  const [stats, setStats] = useState({
+    totalUsers: null,
+    pharmacies: null,
+    medicines: null,
+    support: '24/7'
+  });
 
   const heroRef = useRef(null);
 
@@ -21,7 +30,18 @@ const Homepage = ({ onLogin, onRegister, apiStatus, initialAuthModal, initialAut
     return () => window.removeEventListener('mousemove', move);
   }, []);
 
-  // Removed mock stats to clear placeholder data
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      const resp = await statsAPI.getHomeStats();
+      if (mounted && resp?.success && resp.data) {
+        setStats(resp.data);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   // Respect initial modal open/type coming from App (e.g., when navigating with state)
   useEffect(() => {
@@ -113,6 +133,23 @@ const Homepage = ({ onLogin, onRegister, apiStatus, initialAuthModal, initialAut
 
       {/* Login and Signup buttons */}
       <section className="login-signup-section">
+        <span
+          className="api-status-pill"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '6px 12px',
+            borderRadius: 999,
+            fontSize: 12,
+            fontWeight: 600,
+            background: apiStatus === 'connected' ? '#dcfce7' : '#fee2e2',
+            color: apiStatus === 'connected' ? '#166534' : '#991b1b',
+            marginRight: 8
+          }}
+        >
+          {apiStatus === 'connected' ? 'API Connected' : apiStatus === 'checking' ? 'Checking API…' : 'API Offline'}
+        </span>
         <button className="btn-login" onClick={openLogin}>
           Login
         </button>
@@ -201,13 +238,30 @@ const Homepage = ({ onLogin, onRegister, apiStatus, initialAuthModal, initialAut
                 className="qa-input"
                 type="text"
                 placeholder="Search for medicines..."
-                onChange={()=>{}}
+                value={quickQuery}
+                onChange={(e) => {
+                  setQuickQuery(e.target.value);
+                  setQuickHint('');
+                }}
               />
-              <button className="qa-btn qa-grad" onClick={()=>{}}>
+              <button
+                type="button"
+                className="qa-btn qa-grad"
+                onClick={() => {
+                  setQuickHint(
+                    quickQuery.trim()
+                      ? `Sign in to search availability for "${quickQuery.trim()}".`
+                      : 'Sign in to search nearby medicine availability.'
+                  );
+                  openLogin();
+                }}
+              >
                 Search
               </button>
             </div>
-            {/* Results and errors removed */}
+            {quickHint && (
+              <div style={{ fontSize: 12, color: '#1f3a47', marginTop: 6 }}>{quickHint}</div>
+            )}
           </div>
           <div className="quick-action-card">
             <div className="qa-icon">
@@ -216,7 +270,14 @@ const Homepage = ({ onLogin, onRegister, apiStatus, initialAuthModal, initialAut
             <h3>Find Pharmacies</h3>
             <p>Locate nearby trusted pharmacies</p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <button className="qa-btn qa-grad" onClick={()=>{}}>
+              <button
+                type="button"
+                className="qa-btn qa-grad"
+                onClick={() => {
+                  setQuickHint('Sign in to locate verified pharmacies near your GPS coordinates.');
+                  openLogin();
+                }}
+              >
                 Use My Location
               </button>
             </div>
@@ -226,36 +287,38 @@ const Homepage = ({ onLogin, onRegister, apiStatus, initialAuthModal, initialAut
               <span className="material-icons">person</span>
             </div>
             <h3>Manage Orders</h3>
-            <p>Track orders and prescriptions</p>
-            <button className="qa-btn qa-grad">Sign In Required</button>
+            <p>Track orders and reservations</p>
+            <button type="button" className="qa-btn qa-grad" onClick={openLogin}>
+              Sign In to Manage
+            </button>
           </div>
         </div>
       </section>
 
-      {/* Stats section - static content to match visual design */}
+      {/* Live platform statistics */}
       <section className="stats-section stats-glass">
         <div className="stats-cards">
           <div className="stat-card-glass">
-            <h3>2+</h3>
+            <h3>{stats.totalUsers !== null ? stats.totalUsers.toLocaleString() : '—'}</h3>
             <span>Registered Users</span>
           </div>
           <div className="stat-card-glass">
-            <h3>0+</h3>
+            <h3>{stats.pharmacies !== null ? stats.pharmacies.toLocaleString() : '—'}</h3>
             <span>Partner Pharmacies</span>
           </div>
           <div className="stat-card-glass">
-            <h3>50,000+</h3>
+            <h3>{stats.medicines !== null ? stats.medicines.toLocaleString() : '—'}</h3>
             <span>Medicines Available</span>
           </div>
           <div className="stat-card-glass">
-            <h3>24/7</h3>
+            <h3>{stats.support || '24/7'}</h3>
             <span>Customer Support</span>
           </div>
         </div>
       </section>
 
       <footer className="footer">
-        <p> 2026 MediFast</p>
+        <p>© 2026 MediFast</p>
         <nav className="footer-links">
           <a href="#privacy">Privacy Policy</a>
           <a href="#terms">Terms of Service</a>

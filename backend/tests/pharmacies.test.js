@@ -304,7 +304,7 @@ describe('Pharmacy API', () => {
       expect(response.body.data[0].source).toBe('overpass');
     });
 
-    test('should support demo stock injection', async () => {
+    test('should disable demo stock injection outside isolated demo database', async () => {
       queryPharmacies.mockResolvedValue([
         {
           pharmacy_name: 'External Pharmacy',
@@ -328,9 +328,7 @@ describe('Pharmacy API', () => {
         });
 
       expect(response.statusCode).toBe(200);
-
-      expect(response.body.data[0].stock).toBeDefined();
-      expect(response.body.data[0].stock.demo).toBe(true);
+      expect(response.body.data[0].stock).toBeNull();
     });
 
   });

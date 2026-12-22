@@ -40,7 +40,8 @@ const ReservationSchema = new mongoose.Schema({
   timestamps: true // Adds createdAt and updatedAt
 });
 
-// Optimize queries for expiry sweep and status filtering
+// Optimize queries for expiry sweep, status filtering, and user history
 ReservationSchema.index({ status: 1, expiresAt: 1 });
+ReservationSchema.index({ user: 1, createdAt: -1 });
 
 module.exports = mongoose.model("Reservation", ReservationSchema);

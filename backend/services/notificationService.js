@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const { escapeHtml } = require('../utils/security');
 
 function buildTransport() {
   if (process.env.NODE_ENV === 'test') return null;
@@ -28,7 +29,7 @@ async function sendMailSafe({ to, subject, html }) {
 function wrapTemplate(title, bodyHtml) {
   return `
   <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto;">
-    <div style="background:#111827;color:#fff;padding:12px 16px;border-radius:8px 8px 0 0;">${title}</div>
+    <div style="background:#111827;color:#fff;padding:12px 16px;border-radius:8px 8px 0 0;">${escapeHtml(title)}</div>
     <div style="border:1px solid #e5e7eb;border-top:0;padding:16px;border-radius:0 0 8px 8px;">
       ${bodyHtml}
     </div>
@@ -38,8 +39,8 @@ function wrapTemplate(title, bodyHtml) {
 async function sendRegistrationReceived(user, pharmacy) {
   if (!user?.email) return;
   const html = wrapTemplate('Registration received', `
-    <p>Hi ${user.fullName || ''},</p>
-    <p>We received your pharmacy registration: <b>${pharmacy.name}</b>. Our team will review it shortly.</p>
+    <p>Hi ${escapeHtml(user.fullName || '')},</p>
+    <p>We received your pharmacy registration: <b>${escapeHtml(pharmacy?.name || '')}</b>. Our team will review it shortly.</p>
   `);
   await sendMailSafe({ to: user.email, subject: 'Pharmacy registration received', html });
 }
@@ -47,8 +48,8 @@ async function sendRegistrationReceived(user, pharmacy) {
 async function sendAutoVerified(user, pharmacy) {
   if (!user?.email) return;
   const html = wrapTemplate('Auto verification', `
-    <p>Hi ${user.fullName || ''},</p>
-    <p>Your pharmacy <b>${pharmacy.name}</b> has been auto-verified based on a nearby public listing. An admin may still review it.</p>
+    <p>Hi ${escapeHtml(user.fullName || '')},</p>
+    <p>Your pharmacy <b>${escapeHtml(pharmacy?.name || '')}</b> has been auto-verified based on a nearby public listing. An admin may still review it.</p>
   `);
   await sendMailSafe({ to: user.email, subject: 'Pharmacy auto-verified', html });
 }
@@ -56,18 +57,18 @@ async function sendAutoVerified(user, pharmacy) {
 async function sendApproved(user, pharmacy) {
   if (!user?.email) return;
   const html = wrapTemplate('Verification approved', `
-    <p>Hi ${user.fullName || ''},</p>
-    <p>Your pharmacy <b>${pharmacy.name}</b> has been approved.</p>
+    <p>Hi ${escapeHtml(user.fullName || '')},</p>
+    <p>Your pharmacy <b>${escapeHtml(pharmacy?.name || '')}</b> has been approved.</p>
   `);
   await sendMailSafe({ to: user.email, subject: 'Pharmacy verification approved', html });
 }
 
 async function sendRejected(user, pharmacy, note) {
   if (!user?.email) return;
-  const more = note ? `<p><i>Reason:</i> ${note}</p>` : '';
+  const more = note ? `<p><i>Reason:</i> ${escapeHtml(note)}</p>` : '';
   const html = wrapTemplate('Verification rejected', `
-    <p>Hi ${user.fullName || ''},</p>
-    <p>We could not verify your pharmacy <b>${pharmacy.name}</b> at this time.</p>
+    <p>Hi ${escapeHtml(user.fullName || '')},</p>
+    <p>We could not verify your pharmacy <b>${escapeHtml(pharmacy?.name || '')}</b> at this time.</p>
     ${more}
   `);
   await sendMailSafe({ to: user.email, subject: 'Pharmacy verification rejected', html });

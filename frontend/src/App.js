@@ -86,7 +86,7 @@ const AppContent = () => {
           }
         } catch (e) {
           // 404 -> no pharmacy yet
-          if (e?.response?.status === 404) {
+          if (e?.status === 404 || e?.response?.status === 404) {
             console.log('navigate -> /pharmacy/register (no pharmacy yet)');
             navigate('/pharmacy/register', { replace: true });
             return;
@@ -201,7 +201,7 @@ const AppContent = () => {
 ) : (user.role === 'pharmacy' || user.userType === 'pharmacy') ? (
   <Navigate to="/pharmacy/dashboard" replace />
 ) : (
-  <Dashboard user={user} onLogout={handleLogout} apiStatus={apiStatus} />
+  <Dashboard user={user} onUserUpdate={setUser} onLogout={handleLogout} apiStatus={apiStatus} />
 )
             ) : (
               <Navigate to="/" replace />
@@ -260,7 +260,11 @@ const AppContent = () => {
           path="/pharmacy/register"
           element={
             user ? (
-              <PharmacyRegister onLogout={handleLogout} />
+              (user.role === 'pharmacy' || user.userType === 'pharmacy' || user.role === 'admin' || user.userType === 'admin') ? (
+                <PharmacyRegister onLogout={handleLogout} />
+              ) : (
+                <Navigate to="/dashboard" replace />
+              )
             ) : (
               <Navigate to="/" replace />
             )

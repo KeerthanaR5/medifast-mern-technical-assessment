@@ -19,16 +19,30 @@ async function sweepOnce() {
   }
 }
 
+let sweepIntervalHandle = null;
+
 function startReservationExpiryJob() {
+  if (sweepIntervalHandle) return sweepIntervalHandle;
   const intervalMs = parseInt(process.env.RESERVATION_SWEEP_INTERVAL_MS || '60000', 10);
   let running = false;
-  setInterval(async () => {
+  sweepIntervalHandle = setInterval(async () => {
     if (running) return;
     running = true;
     try { await sweepOnce(); }
     catch (e) { console.error('reservationExpiry job error:', e.message); }
     finally { running = false; }
   }, intervalMs);
+  if (typeof sweepIntervalHandle.unref === 'function') {
+    sweepIntervalHandle.unref();
+  }
+  return sweepIntervalHandle;
 }
 
-module.exports = { startReservationExpiryJob, sweepOnce };
+function stopReservationExpiryJob() {
+  if (sweepIntervalHandle) {
+    clearInterval(sweepIntervalHandle);
+    sweepIntervalHandle = null;
+  }
+}
+
+module.exports = { startReservationExpiryJob, stopReservationExpiryJob, sweepOnce };

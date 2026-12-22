@@ -44,8 +44,8 @@ const RegisterModal = ({ isOpen, onClose, onSwitchToLogin, onRegister }) => {
     
     if (!formData.password) {
       newErrors.password = 'Password is required';
-    } else if (formData.password.length < 6) {
-      newErrors.password = 'Password must be at least 6 characters';
+    } else if (formData.password.length < 8) {
+      newErrors.password = 'Password must be at least 8 characters';
     }
     
     if (!formData.phone) {
@@ -69,14 +69,11 @@ const RegisterModal = ({ isOpen, onClose, onSwitchToLogin, onRegister }) => {
     try {
       const { user, token } = await authAPI.register(formData);
       
-      localStorage.setItem('token', token);
-      localStorage.setItem('user', JSON.stringify(user));
-      
       onRegister(user, token);
       onClose();
     } catch (error) {
       setErrors({ 
-        general: error.response?.data?.message || 'Registration failed. Please try again.' 
+        general: error?.data?.message || error?.response?.data?.message || error?.message || 'Registration failed. Please try again.' 
       });
     } finally {
       setLoading(false);

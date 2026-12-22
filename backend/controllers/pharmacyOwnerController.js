@@ -1,7 +1,12 @@
+const mongoose = require('mongoose');
 const Pharmacy = require('../models/Pharmacy');
 const Stock = require('../models/Stock');
 const Medicine = require('../models/Medicine');
 const Reservation = require('../models/Reservation');
+const { escapeRegex } = require('../utils/security');
+
+const ALLOWED_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const ALLOWED_ADDRESS_FIELDS = ['street', 'city', 'state', 'zipCode', 'country'];
 
 function isOwnerOrAdmin(user, pharmacy) {
   if (!user || !pharmacy) return false;
@@ -32,6 +37,10 @@ async function getPharmacyInfo(req, res) {
 }
 
 async function getPharmacyOr403(req, res) {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    res.status(400).json({ success: false, message: 'Invalid pharmacy id' });
+    return null;
+  }
   const ph = await Pharmacy.findById(req.params.id);
   if (!ph) {
     res.status(404).json({ success: false, message: 'Pharmacy not found' });
@@ -88,12 +97,19 @@ async function upsertStock(req, res) {
     if (quantity == null || !Number.isSafeInteger(Number(quantity)) || Number(quantity) < 0) {
       return res.status(400).json({ success: false, message: 'quantity must be a non-negative whole number' });
     }
+    const parsedPrice = unitPrice != null && unitPrice !== '' ? Number(unitPrice) : 0;
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      return res.status(400).json({ success: false, message: 'unitPrice must be a non-negative finite number' });
+    }
+    if (medicineId && !mongoose.isValidObjectId(medicineId)) {
+      return res.status(400).json({ success: false, message: 'Invalid medicineId' });
+    }
 
     let filter;
     const update = {
       quantity: Number(quantity),
       unit: unit || 'unit',
-      unitPrice: unitPrice != null ? Number(unitPrice) : 0,
+      unitPrice: parsedPrice,
       lastUpdated: new Date(),
     };
 
@@ -164,8 +180,16 @@ async function bulkUpsertStock(req, res) {
           report.push({ ok: false, error: 'Missing medicineId/medicineName', row });
           continue;
         }
+        if (medId && !mongoose.isValidObjectId(medId)) {
+          report.push({ ok: false, error: `Invalid medicineId: ${row.medicineId}`, row });
+          continue;
+        }
         if (!(Number.isSafeInteger(qty) && qty >= 0)) {
           report.push({ ok: false, error: `Quantity must be a non-negative whole number: ${row.quantity}`, row });
+          continue;
+        }
+        if (!Number.isFinite(price) || price < 0) {
+          report.push({ ok: false, error: `Unit price must be a non-negative number: ${row.unitPrice}`, row });
           continue;
         }
 
@@ -194,7 +218,7 @@ async function bulkUpsertStock(req, res) {
 
       // First, try exact matches on name
       const exactMatches = await Medicine.find({
-        name: { $in: names.map(n => new RegExp(`^${n.trim()}$`, 'i')) }
+        name: { $in: names.map(n => new RegExp(`^${escapeRegex(n.trim())}$`, 'i')) }
       }).lean();
       exactMatches.forEach(med => medicineMap.set(med.name.toLowerCase(), med._id));
 
@@ -202,7 +226,7 @@ async function bulkUpsertStock(req, res) {
       const remainingNames = names.filter(n => !medicineMap.has(n.toLowerCase()));
       if (remainingNames.length > 0) {
         const genericMatches = await Medicine.find({
-          generic_name: { $in: remainingNames.map(n => new RegExp(`^${n.trim()}$`, 'i')) }
+          generic_name: { $in: remainingNames.map(n => new RegExp(`^${escapeRegex(n.trim())}$`, 'i')) }
         }).lean();
         genericMatches.forEach(med => {
           if (med.generic_name) {
@@ -215,7 +239,7 @@ async function bulkUpsertStock(req, res) {
       const stillRemaining = names.filter(n => !medicineMap.has(n.toLowerCase()));
       if (stillRemaining.length > 0) {
         const partialMatches = await Medicine.find({
-          name: { $in: stillRemaining.map(n => new RegExp(n.trim(), 'i')) }
+          name: { $in: stillRemaining.map(n => new RegExp(escapeRegex(n.trim()), 'i')) }
         }).lean();
         partialMatches.forEach(med => {
           if (!medicineMap.has(med.name.toLowerCase())) {
@@ -272,6 +296,9 @@ async function bulkUpsertStock(req, res) {
 async function deleteStock(req, res) {
   try {
     const ph = await getPharmacyOr403(req, res); if (!ph) return;
+    if (!mongoose.isValidObjectId(req.params.stockId)) {
+      return res.status(400).json({ success: false, message: 'Invalid stock id' });
+    }
     const stock = await Stock.findById(req.params.stockId);
     if (!stock || String(stock.pharmacy) !== String(ph._id)) {
       return res.status(404).json({ success: false, message: 'Stock not found' });
@@ -316,11 +343,13 @@ async function ownerDashboard(req, res) {
     const [
       totalStockItems,
       distinctMedIds,
+      lowStockCount,
       lowStockItems,
       stockIds
     ] = await Promise.all([
       Stock.countDocuments({ pharmacy: pharmacyId }),
       Stock.distinct('medicine', { pharmacy: pharmacyId, medicine: { $ne: null } }),
+      Stock.countDocuments({ pharmacy: pharmacyId, quantity: { $lte: 5 } }),
       Stock.find({ pharmacy: pharmacyId, quantity: { $lte: 5 } })
         .select('medicine medicineName quantity unit')
         .limit(5)
@@ -348,7 +377,7 @@ async function ownerDashboard(req, res) {
     const analytics = {
       totalStockItems,
       totalMedicines: (distinctMedIds?.length || 0),
-      lowStockCount: lowStockItems.length,
+      lowStockCount,
       reservations: statusCounts
     };
 
@@ -368,7 +397,13 @@ async function ownerDashboard(req, res) {
           recent: recentReservations.map(r => ({
             id: r._id,
             user: r.user ? { id: r.user._id, name: r.user.fullName, email: r.user.email } : null,
-            item: r.stock ? { name: r.stock.medicine?.name || r.stock.medicineName, quantity: r.stock.quantity, unit: r.stock.unit } : null,
+            item: r.stock ? {
+              name: r.stock.medicine?.name || r.stock.medicineName,
+              quantity: r.quantity,
+              remainingStock: r.stock.quantity,
+              unit: r.stock.unit
+            } : null,
+            quantity: r.quantity,
             status: r.status,
             createdAt: r.createdAt
           })),
@@ -397,10 +432,24 @@ async function updateProfile(req, res) {
       if (contact_info.website != null) ph.contact_info.website = String(contact_info.website).trim();
     }
     if (opening_hours && typeof opening_hours === 'object') {
-      ph.opening_hours = { ...ph.opening_hours, ...opening_hours };
+      const existingHours = ph.opening_hours?.toObject ? ph.opening_hours.toObject() : (ph.opening_hours || {});
+      const cleanHours = { ...existingHours };
+      for (const day of ALLOWED_DAYS) {
+        if (opening_hours[day] !== undefined) {
+          cleanHours[day] = String(opening_hours[day]).trim();
+        }
+      }
+      ph.opening_hours = cleanHours;
     }
     if (address && typeof address === 'object') {
-      ph.address = { ...ph.address, ...address };
+      const existingAddress = ph.address?.toObject ? ph.address.toObject() : (ph.address || {});
+      const cleanAddress = { ...existingAddress };
+      for (const field of ALLOWED_ADDRESS_FIELDS) {
+        if (address[field] !== undefined) {
+          cleanAddress[field] = address[field] === null ? '' : String(address[field]).trim();
+        }
+      }
+      ph.address = cleanAddress;
     }
 
     await ph.save();

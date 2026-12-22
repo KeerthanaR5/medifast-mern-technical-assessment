@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import api from '../services/api';
+import api, { mapsAPI, getApiErrorMessage } from '../services/api';
 import { useNavigate } from 'react-router-dom';
 import MapPicker from '../components/common/MapPicker';
-import { mapsAPI } from '../services/api';
+
+const LICENSE_REGEX = /^[A-Z]{2}[- ]?[A-Z]{0,3}[- ]?\d{3,8}$/;
 
 export default function PharmacyRegister({ onLogout }) {
   const navigate = useNavigate();
@@ -19,6 +20,7 @@ export default function PharmacyRegister({ onLogout }) {
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [mapOpen, setMapOpen] = useState(false);
   const [mapInit, setMapInit] = useState({ lat: 12.9716, lon: 77.5946 });
   const [addrSuggestions, setAddrSuggestions] = useState([]);
@@ -48,9 +50,7 @@ export default function PharmacyRegister({ onLogout }) {
   const onChange = (e) => setForm({ ...form, [e.target.name]: e.target.value });
 
   const licenseOk = useMemo(() => {
-    const a = /^(?:[A-Z]{2,3}-?PH-?\d{4,})$/i.test(form.licenseNumber.trim());
-    const b = /^[A-Z0-9-]{5,}$/i.test(form.licenseNumber.trim());
-    return a || b;
+    return LICENSE_REGEX.test(form.licenseNumber.trim().toUpperCase());
   }, [form.licenseNumber]);
 
   const canSubmit = useMemo(() => (
@@ -82,8 +82,9 @@ export default function PharmacyRegister({ onLogout }) {
         setMapInit({ lat: g.lat, lon: g.lng });
         // Also reflect in form state so any map driven by form coords reacts
         setForm(f => ({ ...f, lat: String(g.lat), lon: String(g.lng) }));
+        setError('');
       } else {
-        alert('Could not find coordinates for this location. Please try a different address or use the map manually.');
+        setError('Could not find coordinates for this location. Please try a different address or use the map manually.');
       }
     } finally { setAreaFindLoading(false); }
   };
@@ -126,11 +127,16 @@ export default function PharmacyRegister({ onLogout }) {
   const [showDetectedMap, setShowDetectedMap] = useState(false);
 
   const onSubmit = async (e) => {
-    e.preventDefault(); setLoading(true); setError('');
+    e.preventDefault(); setLoading(true); setError(''); setSuccessMsg('');
     try {
       const payload = {
         pharmacyName: form.name.trim(),
-        licenseNumber: form.licenseNumber.trim(),
+        licenseNumber: form.licenseNumber.trim().toUpperCase(),
+        contact: form.contactPhone.trim() || undefined,
+        contact_info: {
+          phone: form.contactPhone.trim() || undefined,
+          email: form.contactEmail.trim() || undefined
+        },
         address: form.finalAddress.trim(),
         // Preferred: GeoJSON location
         location: { type: 'Point', coordinates: [Number(form.lon), Number(form.lat)] },
@@ -158,13 +164,13 @@ export default function PharmacyRegister({ onLogout }) {
       }
       const res = await api.post('/pharmacies/register', payload);
       if (res.data?.success) {
-        alert('Pharmacy submitted. Pending verification or auto-match.');
-        navigate('/pharmacy/dashboard');
+        setSuccessMsg('Pharmacy submitted for administrator verification. Redirecting to dashboard...');
+        setTimeout(() => navigate('/pharmacy/dashboard'), 900);
       }
     } catch (e2) {
-      const msg = e2?.response?.data?.message || 'Registration failed';
+      const msg = getApiErrorMessage(e2, 'Registration failed');
       setError(msg);
-      if (e2?.response?.status === 409) {
+      if (e2?.status === 409 || e2?.response?.status === 409) {
         // Already linked or near-duplicate; send owner to dashboard
         setTimeout(() => navigate('/pharmacy/dashboard', { replace: true }), 1000);
       }
@@ -192,7 +198,8 @@ export default function PharmacyRegister({ onLogout }) {
         )}
       </div>
       <div className="db-card" style={{ padding: 16, maxWidth: 720 }}>
-        {error && <div style={{ color:'#b00020', marginBottom: 8 }}>{error}</div>}
+        {error && <div style={{ color:'#b00020', background:'#fee2e2', padding:'8px 12px', borderRadius:6, marginBottom: 8 }}>{error}</div>}
+        {successMsg && <div style={{ color:'#166534', background:'#dcfce7', padding:'8px 12px', borderRadius:6, marginBottom: 8 }}>{successMsg}</div>}
         {step === 1 && (
           <div style={{ display:'grid', gap: 10 }}>
             <h3>Step 1 — Basic Details</h3>

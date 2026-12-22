@@ -79,8 +79,8 @@ const AuthModal = ({
         setError('Phone number is required');
         return false;
       }
-      if (formData.password.length < 6) {
-        setError('Password must be at least 6 characters');
+      if (formData.password.length < 8) {
+        setError('Password must be at least 8 characters');
         return false;
       }
       if (!/^[0-9]{10}$/.test(formData.phone)) {
@@ -144,6 +144,7 @@ const AuthModal = ({
       const endpoint = authType === 'login' ? '/api/auth/login' : '/api/auth/quick-register';
       const response = await fetch(`${API_BASE_URL}${endpoint}`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(formData),
       });

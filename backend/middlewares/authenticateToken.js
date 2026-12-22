@@ -38,10 +38,6 @@ const authenticateToken = async (req, res, next) => {
       });
     }
 
-    // Update last login time
-    user.lastLogin = new Date();
-    await user.save();
-
     req.user = user;
     next();
   } catch (error) {

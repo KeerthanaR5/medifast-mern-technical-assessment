@@ -3,6 +3,7 @@ const Reservation = require('../models/Reservation');
 const Stock = require('../models/Stock');
 const Pharmacy = require('../models/Pharmacy');
 const Medicine = require('../models/Medicine');
+const { escapeRegex } = require('../utils/security');
 
 const TTL_MINUTES = parseInt(process.env.RESERVATION_TTL_MINUTES || '120', 10);
 
@@ -17,8 +18,8 @@ async function findStockDoc({ pharmacyId, medicineId, medicineName }) {
     if (mongoose.isValidObjectId(medicineId)) {
       const medDoc = await Medicine.findById(medicineId).lean();
       if (medDoc) {
-        const escapedName = (medDoc.name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const escapedGen = (medDoc.generic_name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const escapedName = escapeRegex(medDoc.name || '');
+        const escapedGen = escapeRegex(medDoc.generic_name || '');
         filter.$or = [
           { medicine: medicineId },
           { medicineName: new RegExp(`^${escapedName}$`, 'i') },
@@ -32,7 +33,7 @@ async function findStockDoc({ pharmacyId, medicineId, medicineName }) {
     }
   } else if (medicineName) {
     const trimmed = String(medicineName).trim();
-    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escaped = escapeRegex(trimmed);
     filter.$or = [{ medicineName: new RegExp(`^${escaped}$`, 'i') }];
     const medDoc = await Medicine.findOne({
       $or: [
@@ -152,6 +153,9 @@ async function listMyReservations(req, res) {
 // PATCH /api/reservations/:id/confirm  (pharmacy owner/admin)
 async function confirmReservation(req, res) {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'Invalid reservation id' });
+    }
     const r = await Reservation.findById(req.params.id).populate({ path: 'stock', populate: { path: 'pharmacy', select: 'owner' } });
     if (!r) return res.status(404).json({ success: false, message: 'Reservation not found' });
 
@@ -183,6 +187,9 @@ async function confirmReservation(req, res) {
 // PATCH /api/reservations/:id/cancel  (customer or pharmacy owner/admin)
 async function cancelReservation(req, res) {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'Invalid reservation id' });
+    }
     const r = await Reservation.findById(req.params.id).populate({ path: 'stock', populate: { path: 'pharmacy', select: 'owner' } });
     if (!r) return res.status(404).json({ success: false, message: 'Reservation not found' });
 
@@ -245,6 +252,9 @@ async function cancelReservation(req, res) {
 // PATCH /api/reservations/:id/pickup  (pharmacy owner/admin)
 async function pickupReservation(req, res) {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'Invalid reservation id' });
+    }
     const r = await Reservation.findById(req.params.id).populate({ path: 'stock', populate: { path: 'pharmacy', select: 'owner' } });
     if (!r) return res.status(404).json({ success: false, message: 'Reservation not found' });
 

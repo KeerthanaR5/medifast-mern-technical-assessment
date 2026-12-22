@@ -44,7 +44,7 @@ const adminRoutes = require('./routes/admin.routes');
 const reservationsRoutes = require('./routes/reservations.routes');
 const mapsRoutes = require('./routes/maps.routes');
 const medicinesRoutes = require('./routes/medicines.routes');
-const { startReservationExpiryJob } = require('./jobs/reservationExpiry');
+const { startReservationExpiryJob, stopReservationExpiryJob } = require('./jobs/reservationExpiry');
 
 // ===============================================
 // ENVIRONMENT VALIDATION
@@ -290,18 +290,20 @@ app.get('/api/health', async (req, res) => {
 app.get('/api/stats', async (req, res) => {
   try {
     const User = require('./models/User');
+    const Pharmacy = require('./models/Pharmacy');
     const Medicine = require('./models/Medicine');
 
-    const [stats, medicineCount] = await Promise.all([
-      User.getHomePageStats(),
+    const [totalUsers, verifiedPharmacies, medicineCount] = await Promise.all([
+      User.countDocuments({ role: 'customer' }),
+      Pharmacy.countDocuments({ verified: 'manual' }),
       Medicine.countDocuments()
     ]);
 
     res.json({
       success: true,
       data: {
-        totalUsers: stats.customers || 0,
-        pharmacies: stats.verifiedPharmacies || 0,
+        totalUsers,
+        pharmacies: verifiedPharmacies,
         medicines: medicineCount,
         support: '24/7'
       },
@@ -622,6 +624,8 @@ const gracefulShutdown = async (signal) => {
   let exitCode = ['SIGINT', 'SIGTERM'].includes(signal) ? 0 : 1;
 
   try {
+    stopReservationExpiryJob();
+
     if (server && server.listening) {
       await new Promise((resolve, reject) => {
         server.close((err) => {
