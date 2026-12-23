@@ -90,6 +90,18 @@ npm run build:frontend
 
 ---
 
+## Screenshots
+
+| Homepage (`API Connected`) | Patient Dashboard |
+|---|---|
+| ![Homepage](docs/screenshots/homepage.jpg) | ![Patient Dashboard](docs/screenshots/patient-dashboard.jpg) |
+
+| Pharmacy Owner Dashboard | Admin Pending Pharmacies |
+|---|---|
+| ![Pharmacy Owner Dashboard](docs/screenshots/pharmacy-dashboard.png) | ![Admin Pending Pharmacies](docs/screenshots/admin-pharmacies.png) |
+
+---
+
 ## Documentation & Verification
 
 - **Testing & Build Report:** [docs/TESTING_REPORT.md](docs/TESTING_REPORT.md) (`7/7` Jest suites, `92/92` backend tests passing; frontend production build compiled cleanly)
