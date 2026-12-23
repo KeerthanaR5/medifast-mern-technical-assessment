@@ -6,6 +6,14 @@ MediFast is a MERN-stack (MongoDB, Express.js, React.js, Node.js) web applicatio
 
 ---
 
+## Features & Functionality
+
+- **Patients (`customer`):** Register/login, set GPS or area location, search medicines with autocomplete and radius filtering (1–20 km), view verified vs. OpenStreetMap pharmacies, reserve in-stock medicine for pickup with live expiry countdown, and manage/cancel reservations.
+- **Pharmacy Owners (`pharmacy`):** Register pharmacy with map pin & license validation, manage pharmacy profile/hours/location, add/edit/delete inventory, bulk-upload CSV/TSV stock files, and confirm, cancel, or mark reservations as picked up.
+- **Administrators (`admin`):** Review pending pharmacies with OpenStreetMap candidate comparison, approve/reject with mandatory verification notes, and inspect each pharmacy's audit trail.
+
+---
+
 ## Architecture Overview
 
 ```mermaid
@@ -84,5 +92,18 @@ npm run build:frontend
 
 ## Documentation & Verification
 
-- **Testing & Build Report:** [docs/TESTING_REPORT.md](docs/TESTING_REPORT.md) (7 suites, 92/92 backend tests passing; frontend production build compiled cleanly)
+- **Testing & Build Report:** [docs/TESTING_REPORT.md](docs/TESTING_REPORT.md) (`7/7` Jest suites, `92/92` backend tests passing; frontend production build compiled cleanly)
 - **Code0 Usage Log:** [docs/CODE0_USAGE.md](docs/CODE0_USAGE.md)
+
+### AI Development Experience (Code0)
+Used the **Code0 VS Code Extension (`frigga.code0`)** across 5 targeted activities (full prompts, outputs, and independent verification are recorded in [docs/CODE0_USAGE.md](docs/CODE0_USAGE.md)):
+1. **Security & Auth Review (`backend/controllers/authController.js`):** Identified refresh token replay/claim gaps, HTTP `FRONTEND_URL` risk in production, `quickRegister` password strength bypass, `forgotPassword` SMTP timing/status leak, and unescaped welcome-email URL; fixed and verified with `28/28` auth & security regression tests.
+2. **Geospatial & Regex Deduplication (`backend/routes/pharmacies.routes.js`):** Analyzed duplicated Haversine/opening-hours logic and unescaped `RegExp` inputs and produced a 3-task extraction plan into `backend/utils/geo.js` and `backend/utils/security.js`.
+3. **Frontend API & Storage Audit (`frontend/src/services/api.js`):** Traced Axios interceptor error shapes against React callers (`LoginModal.jsx` and auth pages), aligned `sessionStorage` and `withCredentials: true`, and verified `npm run build`.
+4. **Reservation & Dashboard Accuracy (`pharmacyOwnerController.js`, `reservationsController.js`):** Caught invalid `medicineId` casting in `createReservation` (`400` validation) and missing name-only stock items in `totalMedicines`; verified `20/20` tests across `reservations.test.js` and `security.regressions.test.js`.
+5. **Account Lockout Regression Verification (`backend/tests/security.regressions.test.js`):** Verified the 5-failed-attempts -> HTTP `423` integration test and confirmed `10/10` security regression tests pass.
+
+### Known Limitations
+- Digital prescription file storage is intentionally disabled in this release (patients are instructed to bring physical prescriptions at pickup).
+- Automated backend tests mock external Overpass API calls and Nodemailer SMTP transport so tests run deterministically offline.
+- Email verification (`POST /api/auth/verify-email` and `POST /api/auth/resend-verification`) returns `501 Not Implemented`.
