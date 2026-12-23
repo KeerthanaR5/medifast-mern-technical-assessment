@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { authAPI } from '../../services/api';
+import { authAPI, getApiErrorMessage } from '../../services/api';
 
 const Register = ({ onRegister, switchToLogin }) => {
   const [formData, setFormData] = useState({
@@ -26,16 +26,11 @@ const Register = ({ onRegister, switchToLogin }) => {
     setError('');
 
     try {
-      const response = await authAPI.register(formData);
-      const { user, token } = response.data.data;
-      
-      localStorage.setItem('token', token);
-      localStorage.setItem('user', JSON.stringify(user));
-      
-      onRegister(user);
+      const { user, token } = await authAPI.register(formData);
+      onRegister(user, token);
       alert('Registration successful!');
     } catch (error) {
-      setError(error.response?.data?.message || 'Registration failed');
+      setError(getApiErrorMessage(error, 'Registration failed'));
     } finally {
       setLoading(false);
     }

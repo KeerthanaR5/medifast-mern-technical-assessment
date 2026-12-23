@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Eye, EyeOff, Mail, Lock, User, Phone } from 'lucide-react';
-import { authAPI } from '../../services/api';
+import { authAPI, getApiErrorMessage } from '../../services/api';
 
 const RegisterModal = ({ isOpen, onClose, onSwitchToLogin, onRegister }) => {
   const [formData, setFormData] = useState({
@@ -73,7 +73,7 @@ const RegisterModal = ({ isOpen, onClose, onSwitchToLogin, onRegister }) => {
       onClose();
     } catch (error) {
       setErrors({ 
-        general: error?.data?.message || error?.response?.data?.message || error?.message || 'Registration failed. Please try again.' 
+        general: getApiErrorMessage(error, 'Registration failed. Please try again.')
       });
     } finally {
       setLoading(false);

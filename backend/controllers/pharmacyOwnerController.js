@@ -343,12 +343,14 @@ async function ownerDashboard(req, res) {
     const [
       totalStockItems,
       distinctMedIds,
+      distinctMedNames,
       lowStockCount,
       lowStockItems,
       stockIds
     ] = await Promise.all([
       Stock.countDocuments({ pharmacy: pharmacyId }),
       Stock.distinct('medicine', { pharmacy: pharmacyId, medicine: { $ne: null } }),
+      Stock.distinct('medicineName', { pharmacy: pharmacyId, medicine: null, medicineName: { $nin: [null, ''] } }),
       Stock.countDocuments({ pharmacy: pharmacyId, quantity: { $lte: 5 } }),
       Stock.find({ pharmacy: pharmacyId, quantity: { $lte: 5 } })
         .select('medicine medicineName quantity unit')
@@ -376,7 +378,7 @@ async function ownerDashboard(req, res) {
 
     const analytics = {
       totalStockItems,
-      totalMedicines: (distinctMedIds?.length || 0),
+      totalMedicines: ((distinctMedIds?.length || 0) + (distinctMedNames?.length || 0)),
       lowStockCount,
       reservations: statusCounts
     };

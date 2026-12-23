@@ -6,6 +6,7 @@ const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api
 const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: 30000, // 30 second timeout for bulk uploads
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -110,7 +111,8 @@ api.interceptors.response.use(
       return Promise.reject({
         message: error.response.data?.message || `HTTP ${error.response.status} Error`,
         status: error.response.status,
-        data: error.response.data
+        data: error.response.data,
+        response: error.response
       });
     }
 
@@ -222,7 +224,7 @@ export const authAPI = {
    */
   validateToken: async () => {
     try {
-      const response = await api.post('/auth/validate-token');
+      const response = await api.post('/auth/validate-token', {}, { withCredentials: true });
       return response.data;
     } catch (error) {
       throw error;
@@ -272,9 +274,9 @@ export const authAPI = {
   /**
    * Forgot password
    */
-  forgotPassword: async (email) => {
+  forgotPassword: async ({ email } = {}) => {
     try {
-      const response = await api.post('/auth/forgot-password', { email });
+      const response = await api.post('/auth/forgot-password', { email }, { withCredentials: true });
       return response.data;
     } catch (error) {
       throw error;
@@ -289,7 +291,7 @@ export const authAPI = {
       const response = await api.post('/auth/reset-password', { 
         token, 
         password: newPassword 
-      });
+      }, { withCredentials: true });
       return response.data;
     } catch (error) {
       throw error;
@@ -356,7 +358,7 @@ export const authAPI = {
    */
   verifyEmail: async (token) => {
     try {
-      const response = await api.post('/auth/verify-email', { token });
+      const response = await api.post('/auth/verify-email', { token }, { withCredentials: true });
       return response.data;
     } catch (error) {
       throw error;
@@ -368,7 +370,7 @@ export const authAPI = {
    */
   resendVerification: async () => {
     try {
-      const response = await api.post('/auth/resend-verification');
+      const response = await api.post('/auth/resend-verification', {}, { withCredentials: true });
       return response.data;
     } catch (error) {
       throw error;

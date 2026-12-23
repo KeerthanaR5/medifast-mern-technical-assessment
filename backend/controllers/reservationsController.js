@@ -61,6 +61,9 @@ async function createReservation(req, res) {
     if (!mongoose.isValidObjectId(pharmacyId)) {
       return res.status(400).json({ success: false, message: 'Invalid pharmacyId' });
     }
+    if (medicineId && !mongoose.isValidObjectId(medicineId)) {
+      return res.status(400).json({ success: false, message: 'Invalid medicineId' });
+    }
     if ((!medicineId && !medicineName) || !(Number.isSafeInteger(quantity) && quantity > 0)) {
       return res.status(400).json({ success: false, message: 'Provide medicineId or medicineName and a positive whole-number quantity' });
     }

@@ -27,8 +27,8 @@ const ProtectedRoute = ({
   useEffect(() => {
     const validateAuth = async () => {
       try {
-        const token = localStorage.getItem('authToken');
-        const userData = localStorage.getItem('userData');
+        const token = sessionStorage.getItem('authToken') || sessionStorage.getItem('token');
+        const userData = sessionStorage.getItem('userData') || sessionStorage.getItem('user');
 
         if (!token || !userData) {
           setAuthState({
@@ -46,8 +46,10 @@ const ProtectedRoute = ({
           user = JSON.parse(userData);
         } catch (error) {
           console.error('Error parsing user data:', error);
-          localStorage.removeItem('authToken');
-          localStorage.removeItem('userData');
+          sessionStorage.removeItem('authToken');
+          sessionStorage.removeItem('token');
+          sessionStorage.removeItem('userData');
+          sessionStorage.removeItem('user');
           setAuthState({
             isLoading: false,
             isAuthenticated: false,
@@ -60,6 +62,7 @@ const ProtectedRoute = ({
         // Validate token with backend
         const response = await fetch(`${API_BASE_URL}/api/auth/validate-token`, {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${token}`
@@ -76,8 +79,10 @@ const ProtectedRoute = ({
           });
         } else {
           // Token is invalid, clear storage
-          localStorage.removeItem('authToken');
-          localStorage.removeItem('userData');
+          sessionStorage.removeItem('authToken');
+          sessionStorage.removeItem('token');
+          sessionStorage.removeItem('userData');
+          sessionStorage.removeItem('user');
           setAuthState({
             isLoading: false,
             isAuthenticated: false,
@@ -88,8 +93,8 @@ const ProtectedRoute = ({
       } catch (error) {
         console.error('Auth validation error:', error);
         // Network error - keep existing auth state but mark as not loading
-        const token = localStorage.getItem('authToken');
-        const userData = localStorage.getItem('userData');
+        const token = sessionStorage.getItem('authToken') || sessionStorage.getItem('token');
+        const userData = sessionStorage.getItem('userData') || sessionStorage.getItem('user');
         
         if (token && userData) {
           try {
@@ -298,6 +303,7 @@ const ProtectedRoute = ({
                 try {
                   const response = await fetch(`${API_BASE_URL}/api/auth/resend-verification`, {
                     method: 'POST',
+                    credentials: 'include',
                     headers: {
                       'Content-Type': 'application/json',
                       'Authorization': `Bearer ${authState.token}`
@@ -337,8 +343,10 @@ const ProtectedRoute = ({
                 transition: 'all 0.2s ease'
               }}
               onClick={() => {
-                localStorage.removeItem('authToken');
-                localStorage.removeItem('userData');
+                sessionStorage.removeItem('authToken');
+                sessionStorage.removeItem('token');
+                sessionStorage.removeItem('userData');
+                sessionStorage.removeItem('user');
                 window.location.href = '/';
               }}
               onMouseOver={(e) => {

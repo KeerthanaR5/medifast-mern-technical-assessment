@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Eye, EyeOff, Mail, Lock, ArrowLeft } from 'lucide-react';
-import { authAPI } from '../../services/api';
+import { authAPI, getApiErrorMessage } from '../../services/api';
 import ForgotPasswordModal from './ForgotPasswordModal';
 import './AuthModalGlass.css';
 
@@ -58,15 +58,15 @@ const LoginModal = ({ isOpen, onClose, onSwitchToRegister, onLogin }) => {
       const { user, token } = await authAPI.login(formData);
       console.log('[LoginModal] success user:', user);
       console.log('[LoginModal] role fields:', { role: user?.role, userType: user?.userType });
-      localStorage.setItem('token', token);
-      localStorage.setItem('authToken', token);
-      localStorage.setItem('user', JSON.stringify(user));
-      localStorage.setItem('userData', JSON.stringify(user));
+      sessionStorage.setItem('token', token);
+      sessionStorage.setItem('authToken', token);
+      sessionStorage.setItem('user', JSON.stringify(user));
+      sessionStorage.setItem('userData', JSON.stringify(user));
       onLogin(user, token);
       onClose();
     } catch (error) {
       setErrors({
-        general: error.response?.data?.message || 'Login failed. Please try again.'
+        general: getApiErrorMessage(error, 'Login failed. Please try again.')
       });
     } finally {
       setLoading(false);

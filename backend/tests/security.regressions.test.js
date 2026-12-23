@@ -166,6 +166,16 @@ describe('Security & Correctness Regression Suite (P0/P1)', () => {
       .get('/api/pharmacies/not-an-objectid/stock')
       .set('Authorization', `Bearer ${token}`);
     expect(stock.statusCode).toBe(400);
+
+    const reservation = await request(app)
+      .post('/api/reservations')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        pharmacyId: new mongoose.Types.ObjectId().toString(),
+        medicineId: 'not-an-objectid',
+        quantity: 1
+      });
+    expect(reservation.statusCode).toBe(400);
   });
 
   test('escapes regex metacharacters safely in pharmacy medicine search', async () => {

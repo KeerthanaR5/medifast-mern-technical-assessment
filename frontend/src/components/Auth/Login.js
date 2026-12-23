@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { authAPI } from '../../services/api';
+import { authAPI, getApiErrorMessage } from '../../services/api';
 import ForgotPasswordModal from './ForgotPasswordModal';
 
 const Login = ({ onLogin, switchToRegister }) => {
@@ -20,11 +20,9 @@ const Login = ({ onLogin, switchToRegister }) => {
 
     try {
       const { user, token } = await authAPI.login(formData);
-      localStorage.setItem('token', token);
-      localStorage.setItem('user', JSON.stringify(user));
       onLogin(user, token);
     } catch (err) {
-      setError(err.response?.data?.message || 'Login failed');
+      setError(getApiErrorMessage(err, 'Login failed'));
     } finally {
       setLoading(false);
     }

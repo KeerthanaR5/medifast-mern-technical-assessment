@@ -215,7 +215,7 @@ const sendWelcomeEmail = async (user) => {
             </div>
             
             <div style="text-align: center; margin: 30px 0;">
-              <a href="${process.env.FRONTEND_URL}" style="
+              <a href="${escapeHtml(process.env.FRONTEND_URL || '')}" style="
                 background: linear-gradient(135deg, #667eea, #764ba2);
                 color: white;
                 padding: 12px 30px;
@@ -553,11 +553,13 @@ const quickRegister = async (req, res) => {
       });
     }
 
-    // Relaxed password validation for quick registration (minimum 8 characters to match model)
-    if (password.length < 8) {
+    // Enforce same strong password policy as standard registration
+    const passwordValidation = validatePasswordStrength(password);
+    if (!passwordValidation.isValid) {
       return res.status(400).json({
         success: false,
-        message: 'Password must be at least 8 characters long'
+        message: 'Password does not meet requirements',
+        errors: passwordValidation.errors
       });
     }
 
@@ -701,10 +703,16 @@ const refreshToken = async (req, res) => {
       });
     }
 
-    // Verify refresh token
+    // Verify refresh token (issuer, audience, and token type)
     let decoded;
     try {
-      decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
+      decoded = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET, {
+        issuer: 'medifast',
+        audience: 'medifast-users'
+      });
+      if (decoded?.type !== 'refresh') {
+        throw new Error('Invalid token type');
+      }
     } catch (jwtError) {
       return res.status(401).json({
         success: false,
@@ -712,31 +720,53 @@ const refreshToken = async (req, res) => {
       });
     }
 
-    // Find user and check if refresh token exists
-    const user = await User.findById(decoded.id).select('+refreshTokens');
-    
-    if (!user || !user.isActive) {
-      return res.status(401).json({
-        success: false,
-        message: 'User not found or inactive'
-      });
-    }
-
-    // Check if refresh token exists in user's token list
+    // Atomically consume the presented refresh token to prevent replay
     const tokenHash = crypto.createHash('sha256').update(refreshToken).digest('hex');
-    const tokenExists = user.refreshTokens?.some(
-      token => token.token === tokenHash && token.expiresAt > new Date()
-    );
+    const now = new Date();
+    const user = await User.findOneAndUpdate(
+      {
+        _id: decoded.id,
+        isActive: true,
+        refreshTokens: { $elemMatch: { token: tokenHash, expiresAt: { $gt: now } } }
+      },
+      {
+        $pull: { refreshTokens: { token: tokenHash } }
+      },
+      { new: false }
+    ).select('+refreshTokens');
 
-    if (!tokenExists) {
+    if (!user) {
       return res.status(401).json({
         success: false,
         message: 'Invalid or expired refresh token'
       });
     }
 
-    // Generate new access token
+    // Issue rotated refresh token + new access token
     const newAccessToken = generateAccessToken(user._id, user.role);
+    const newRefreshToken = generateRefreshToken(user._id);
+    const newTokenHash = crypto.createHash('sha256').update(newRefreshToken).digest('hex');
+
+    await User.updateOne(
+      { _id: user._id },
+      {
+        $push: {
+          refreshTokens: {
+            token: newTokenHash,
+            createdAt: now,
+            expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+          }
+        }
+      }
+    );
+
+    res.cookie('refreshToken', newRefreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+      path: '/api/auth'
+    });
 
     res.status(200).json({
       success: true,
@@ -792,8 +822,13 @@ const forgotPassword = async (req, res) => {
     user.passwordResetExpires = resetTokenExpiry;
     await user.save();
 
-    // Create reset URL
-    const resetURL = `${process.env.FRONTEND_URL}/reset-password/${resetToken}`;
+    // Create reset URL (require HTTPS in production)
+    const frontendBaseUrl = String(process.env.FRONTEND_URL || '').replace(/\/$/, '');
+    if (process.env.NODE_ENV === 'production' && !frontendBaseUrl.startsWith('https://')) {
+      console.error('Password reset aborted: FRONTEND_URL must use HTTPS in production');
+      return res.status(200).json(genericResetResponse);
+    }
+    const resetURL = `${frontendBaseUrl}/reset-password/${resetToken}`;
 
     // Send password reset email
     try {
@@ -802,10 +837,7 @@ const forgotPassword = async (req, res) => {
         user.passwordResetToken = undefined;
         user.passwordResetExpires = undefined;
         await user.save();
-        return res.status(503).json({
-          success: false,
-          message: 'Password reset email service is temporarily unavailable.'
-        });
+        return res.status(200).json(genericResetResponse);
       }
       
       const mailOptions = {
@@ -865,11 +897,8 @@ const forgotPassword = async (req, res) => {
       user.passwordResetToken = undefined;
       user.passwordResetExpires = undefined;
       await user.save();
-      
-      return res.status(500).json({
-        success: false,
-        message: 'Error sending password reset email. Please try again later.'
-      });
+      // Return generic response to prevent account-existence / timing leaks
+      return res.status(200).json(genericResetResponse);
     }
 
     res.status(200).json(genericResetResponse);

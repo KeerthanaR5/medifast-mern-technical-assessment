@@ -17,7 +17,7 @@ Command: `npm --prefix c:\PROJECTS\medifast-mern-technical-assessment\backend te
 | Test Suites | **7 passed, 7 total** |
 | Tests | **92 passed, 92 total** |
 | Snapshots | 0 total |
-| Execution Time | 34.622 s |
+| Execution Time | 28.872 s |
 | Exit Code | `0` |
 
 ### Suites Executed
@@ -49,7 +49,7 @@ Command: `npm --prefix c:\PROJECTS\medifast-mern-technical-assessment\frontend r
 |---|---|
 | Status | **Compiled successfully** |
 | Exit Code | `0` |
-| `build\static\js\main.a3860722.js` | 216.21 kB (gzip) |
+| `build\static\js\main.4fa9d936.js` | 216.25 kB (gzip) |
 | `build\static\css\main.5e0c7dd8.css` | 13.54 kB (gzip) |
 | `build\static\js\317.832bc827.chunk.js` | 1.76 kB (gzip) |
 

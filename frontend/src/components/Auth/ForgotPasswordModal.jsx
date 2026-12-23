@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Mail, CheckCircle } from 'lucide-react';
-import { authAPI } from '../../services/api';
+import { authAPI, getApiErrorMessage } from '../../services/api';
 
 const ForgotPasswordModal = ({ isOpen, onClose, onBack }) => {
   const [email, setEmail] = useState('');
@@ -24,7 +24,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, onBack }) => {
       const response = await authAPI.forgotPassword({ email });
       setSent(true);
     } catch (error) {
-      setError(error.response?.data?.message || 'Something went wrong. Please try again.');
+      setError(getApiErrorMessage(error, 'Something went wrong. Please try again.'));
     } finally {
       setLoading(false);
     }
